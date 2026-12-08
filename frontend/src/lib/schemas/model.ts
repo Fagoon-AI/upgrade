@@ -7,7 +7,8 @@ export enum Provider {
     GROQ = "groq",
     ANTHROPIC = "anthropic",
     PERPLEXITY = "perplexity",
-    LOCALHOST = "localhost"
+    LOCALHOST = "localhost",
+    CLOUDFLARE = "cloudflare"
 }
 
 export enum Feature {

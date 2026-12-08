@@ -8,6 +8,7 @@ from src.llms.huggingface_llm import HuggingFaceLLM
 from src.llms.openai_llm import OpenAILLM
 from src.llms.gemini_llm import GeminiLLM
 from src.llms.ollama_llm import OllamaLLM
+from src.llms.cloudflare_llm import CloudflareLLM
 from src.schemas.llm import BaseLLMConfig
 from src.utils.common import async_time_execution
 
@@ -22,6 +23,7 @@ class LLMService:
         "anthropic": AnthropicLLM,
         "gemini": GeminiLLM,
         "ollama": OllamaLLM,
+        "cloudflare": CloudflareLLM,
     }
 
     def __init__(self, config: BaseLLMConfig) -> None:
@@ -41,6 +43,7 @@ class LLMService:
                     "groq": system_setting.GROQ_API_KEY,
                     "hugging_face": system_setting.HUGGINGFACE_API_KEY,
                     "anthropic": system_setting.ANTHROPIC_API_KEY,
+                    "cloudflare": system_setting.CLOUDFLARE_API_TOKEN,
                 }
                 api_key = key_map.get(self._config.provider)
                 
