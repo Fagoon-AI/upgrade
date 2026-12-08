@@ -630,9 +630,10 @@ def main() -> int:
                  "it opens your browser when it's ready.")
         return 0
 
-    if already_running():  # e.g. `fagoon up` serves it already
-        webbrowser.open(APP_URL)
-        return 0
+    # No early "already running" shortcut here: this is the only launcher, so
+    # anything of ours still answering on 3000/8000 is a leftover (for example
+    # from before an update) and stop_leftovers() replaces it. Anything else on
+    # those ports gets a clear message from check_ports().
 
     launcher = Launcher()
     worker = threading.Thread(target=launcher.start_all, daemon=True)
