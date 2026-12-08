@@ -25,8 +25,8 @@ COPY . .
 
 # Build frontend
 WORKDIR /app/frontend
-ENV NEXT_PUBLIC_BASE_URL=http://localhost:8000
-ENV NEXT_PUBLIC_WEBSOCKET_URL=ws://localhost:8000/ws-api
+# API, file and WebSocket calls go to the frontend's own origin and are proxied to the
+# backend by next.config.mjs, so the app also works behind one public URL.
 ENV NEXT_PUBLIC_DISABLE_AUTH=false
 RUN npm ci --production=false && npm run build
 WORKDIR /app

@@ -11,6 +11,10 @@ const nextConfig = {
         destination: "http://127.0.0.1:8000/api/v1/:path*",
       },
       {
+        source: "/outputs/:path*",
+        destination: "http://127.0.0.1:8000/outputs/:path*",
+      },
+      {
         source: "/ws-api/:path*",
         destination: "http://127.0.0.1:8000/:path*",
       },

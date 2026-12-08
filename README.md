@@ -192,6 +192,13 @@ volumes:
 
 ---
 
+## Access It From Anywhere (Free)
+
+Give your Upgrade a public HTTPS address with a free Cloudflare Tunnel. No open ports, no paid plan:
+see [docs/cloudflare-tunnel.md](docs/cloudflare-tunnel.md). Change the default admin password first.
+
+---
+
 ## Troubleshooting
 
 **"Cannot connect to Docker daemon"** — Start Docker Desktop and wait for it to load.
