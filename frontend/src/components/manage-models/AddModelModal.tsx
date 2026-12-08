@@ -66,7 +66,8 @@ export function AddModelModal({ isOpen, onClose, editingModelId }: AddModelModal
     queryFn: getMyAgents
   });
 
-  const agents = myAgents?.data?.agents
+  // Empty until the agents request has resolved; reading .length on undefined crashed the page.
+  const agents = myAgents?.data?.agents ?? []
   // Fetch single model data if editing
   const { data: editModel, isLoading: loadingEditModel } = useQuery<ModelResponse>({
     queryKey: ["model", editingModelId],
