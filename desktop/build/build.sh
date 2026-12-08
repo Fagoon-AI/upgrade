@@ -3,6 +3,7 @@
 #
 #   desktop/build/build.sh windows   -> dist/Upgrade-Setup-<version>.exe  (built on Linux)
 #   desktop/build/build.sh linux     -> dist/upgrade-linux/                (same layout, for testing)
+#   STAGE_ONLY=1 desktop/build/build.sh windows   -> only dist/upgrade-windows/, no installer
 #
 # Requirements on the build machine (Linux): uv, npm, curl, unzip, zstd, and
 # for the Windows installer nsis (makensis). Run from anywhere inside the repo.
@@ -178,6 +179,8 @@ EOF
 fi
 
 # --------------------------------------------------------------------------- #
+if [ -n "${STAGE_ONLY:-}" ]; then say "Done (STAGE_ONLY): $STAGE"; exit 0; fi
+
 say "Checking Windows DLL dependencies"
 python3 -c "import pefile" 2>/dev/null || python3 -m pip install -q pefile
 python3 "$REPO/desktop/build/check_windows_dlls.py" "$STAGE"
