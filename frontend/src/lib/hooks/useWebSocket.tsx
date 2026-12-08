@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 
 export function useWebSocket() {
-    const url = process.env.NEXT_PUBLIC_WEBSOCKET_URL
-    if (!url) throw new Error('NEXT_PUBLIC_WEBSOCKET_URL is not defined')
+    // Same default as deploy/Dockerfile, so a source checkout works without extra setup.
+    const url = process.env.NEXT_PUBLIC_WEBSOCKET_URL || 'ws://localhost:8000/ws-api'
 
     const socketRef = useRef<WebSocket | null>(null)
     const [isConnected, setIsConnected] = useState(false)
