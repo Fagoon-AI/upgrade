@@ -71,6 +71,7 @@ Section "Upgrade" SecMain
   RMDir /r "$INSTDIR\app"
   RMDir /r "$INSTDIR\frontend"
   RMDir /r "$INSTDIR\launcher"
+  Delete "$SMPROGRAMS\Upgrade\*.lnk"
 
   SetOutPath "$INSTDIR"
   File "${STAGE}\LICENSE.txt"
@@ -91,6 +92,7 @@ Section "Upgrade" SecMain
   ; Shortcuts start the launcher with the windowless Python.
   CreateDirectory "$SMPROGRAMS\Upgrade"
   CreateShortcut "$SMPROGRAMS\Upgrade\Upgrade.lnk" "$INSTDIR\python\pythonw.exe" '"$INSTDIR\launcher\upgrade_desktop.py"' "$INSTDIR\launcher\upgrade.ico" 0 SW_SHOWNORMAL "" "Start Upgrade"
+  CreateShortcut "$SMPROGRAMS\Upgrade\Connect Upgrade to Claude.lnk" "$INSTDIR\python\pythonw.exe" '"$INSTDIR\launcher\upgrade_desktop.py" --connect-claude' "$INSTDIR\launcher\upgrade.ico" 0 SW_SHOWNORMAL "" "Let Claude Desktop use Upgrade (MCP)"
   CreateShortcut "$SMPROGRAMS\Upgrade\Uninstall Upgrade.lnk" "$INSTDIR\Uninstall Upgrade.exe"
   CreateShortcut "$DESKTOP\Upgrade.lnk" "$INSTDIR\python\pythonw.exe" '"$INSTDIR\launcher\upgrade_desktop.py"' "$INSTDIR\launcher\upgrade.ico" 0 SW_SHOWNORMAL "" "Start Upgrade"
 

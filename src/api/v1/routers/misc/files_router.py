@@ -1,7 +1,7 @@
 import os
 import uuid
 from typing import List, Optional
-from fastapi import APIRouter, UploadFile, File, status, Form, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, UploadFile, File, status, Form, Depends, HTTPException, Request, Response, Query
 from fastapi.responses import JSONResponse
 from loguru import logger
 from sqlalchemy import select
@@ -168,6 +168,55 @@ async def list_knowledge_base_files(
     except Exception as e:
         logger.exception("Failed to list knowledge base files: {}", e)
         return JSONResponse(status_code=500, content={"status": "fail", "message": "Failed to list files."})
+
+
+@router.get("/knowledge/search", operation_id="search_knowledge_base")
+async def search_knowledge_base(
+    request: Request,
+    q: str = Query(..., min_length=1, description="What to look for"),
+    limit: int = Query(5, ge=1, le=20, description="Maximum passages to return"),
+):
+    """Semantic search over the signed-in user's general Knowledge Base."""
+    effective_user_id = getattr(request.state, "user_id", None)
+    if not effective_user_id:
+        raise HTTPException(status_code=401, detail="User identification missing.")
+    vector_store = getattr(request.app.state, "vector_store", None)
+    if vector_store is None:
+        return JSONResponse(status_code=503, content={"status": "fail", "message": "Knowledge Base storage is not available."})
+
+    from src.services.embeddings import get_embedding_service
+    from src.storages.vectordb_storages.base import VectorDBQuery
+
+    try:
+        embedding_service = await get_embedding_service(user_id=effective_user_id, agent_id="general_knowledge")
+        query_vector = await embedding_service.get_embeddings(q)
+    except Exception as e:
+        logger.warning("Knowledge Base search has no embedding model: {}", e)
+        return JSONResponse(status_code=503, content={
+            "status": "fail",
+            "message": "No embedding model is available: add an OpenAI or Gemini key, or set OLLAMA_EMBEDDING_MODEL.",
+        })
+
+    try:
+        hits = await vector_store.query(
+            VectorDBQuery(query_vector=query_vector, top_k=limit),
+            "agent_general_knowledge",
+            filter_conditions={"user_id": str(effective_user_id)},
+        )
+    except Exception as e:
+        logger.exception("Knowledge Base search failed: {}", e)
+        return JSONResponse(status_code=500, content={"status": "fail", "message": "Knowledge Base search failed."})
+
+    results = []
+    for hit in hits:
+        payload = hit.payload or {}
+        results.append({
+            "file_name": payload.get("file_name"),
+            "page": payload.get("page_number", payload.get("page")),
+            "score": round(float(hit.similarity), 4),
+            "content": payload.get("content", ""),
+        })
+    return JSONResponse(status_code=200, content={"status": "success", "results": results})
 
 
 @router.post("/knowledge", operation_id="upload_files_to_knowledge_base")

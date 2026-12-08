@@ -10,7 +10,7 @@ It contains:
 | Backend | The FastAPI app, on Python 3.12 (embeddable build) with all dependencies |
 | Frontend | The Next.js app as a standalone Node.js server |
 | Database | Postgres 16 with pgvector, from the [`pgserver`](https://pypi.org/project/pgserver/) wheel |
-| Local AI | [Ollama](https://ollama.com) (CPU, plus Vulkan for many GPUs) with **Qwen2.5 1.5B Instruct** (Q4_K_M, ~1 GB) preinstalled |
+| Local AI | [Ollama](https://ollama.com) (CPU, plus Vulkan for many GPUs) with **Qwen2.5 1.5B Instruct** (Q4_K_M, ~1 GB) for chat and **nomic-embed-text** (~140 MB) for the knowledge base, preinstalled |
 
 Download size is about 1.5 GB; it uses about 4 GB on disk once installed.
 
@@ -23,11 +23,20 @@ Download size is about 1.5 GB; it uses about 4 GB on disk once installed.
 2. Start **Upgrade** from the Start menu or the desktop.
 3. Your browser opens at <http://localhost:3000> when everything is ready (the first
    start takes a minute or two; later starts are faster). An Upgrade icon in the
-   system tray has **Open Upgrade**, **Show logs** and **Quit Upgrade**.
+   system tray has **Open Upgrade**, **Connect to Claude Desktop**, **Show logs** and
+   **Quit Upgrade**.
 4. Sign in with `admin@fagoon.ai` / `adminpassword123`.
    The bundled model is already set up under **Manage Models** as
    "Qwen2.5 1.5B (local)", so chat works straight away. You can add cloud models
    (OpenAI, Gemini, Groq, Anthropic, Cloudflare Workers AI) there too.
+
+### Use Upgrade from Claude (MCP)
+
+Claude Desktop and Claude Code on the same computer can use Upgrade through its MCP
+connector: chat with its models, talk to your agents, run workflows and search your
+knowledge base. To set it up, choose **Start menu → Upgrade → Connect Upgrade to
+Claude**, then restart Claude Desktop. For Claude Code, run the command that window
+shows. See [upgrade_mcp/README.md](../upgrade_mcp/README.md) for details.
 
 Everything listens on `127.0.0.1` only, so other computers can't reach it. To reach it
 from elsewhere, see [docs/cloudflare-tunnel.md](../docs/cloudflare-tunnel.md) (change

@@ -56,6 +56,8 @@ BACKEND_PORT = 8000
 FRONTEND_PORT = 3000
 APP_URL = f"http://localhost:{FRONTEND_PORT}"
 BUNDLED_MODEL = os.environ.get("UPGRADE_MODEL", "qwen2.5:1.5b")
+# Small local embedding model, so the Knowledge Base works without an API key.
+EMBEDDING_MODEL = os.environ.get("UPGRADE_EMBEDDING_MODEL", "nomic-embed-text")
 DB_USER = "fagoon"
 DB_NAME = "fagoon"
 
@@ -237,6 +239,7 @@ class Launcher:
             "OLLAMA_BASE_URL": f"http://127.0.0.1:{self.ollama_port}",
             "FALLBACK_MODEL_PROVIDER": "ollama",
             "FALLBACK_MODEL_NAME": BUNDLED_MODEL,
+            "OLLAMA_EMBEDDING_MODEL": EMBEDDING_MODEL,
             # Local services must never go through a system or corporate proxy.
             "NO_PROXY": "127.0.0.1,localhost",
             "no_proxy": "127.0.0.1,localhost",
@@ -546,6 +549,10 @@ def run_tray(launcher: Launcher) -> None:
         if IS_WINDOWS:
             os.startfile(str(LOGS))  # type: ignore[attr-defined]
 
+    def on_connect_claude(icon, item):
+        threading.Thread(target=lambda: info_box("Connect Upgrade to Claude", connect_claude_desktop()),
+                         daemon=True).start()
+
     def on_quit(icon, item):
         icon.title = "Upgrade: stopping…"
         launcher.stop_all()
@@ -553,6 +560,7 @@ def run_tray(launcher: Launcher) -> None:
 
     icon = pystray.Icon("Upgrade", image, "Upgrade: starting…", menu=pystray.Menu(
         pystray.MenuItem("Open Upgrade", on_open, default=True),
+        pystray.MenuItem("Connect to Claude Desktop", on_connect_claude),
         pystray.MenuItem("Show logs", on_logs),
         pystray.MenuItem("Quit Upgrade", on_quit),
     ))
@@ -575,6 +583,76 @@ def run_tray(launcher: Launcher) -> None:
             icon.title = f"Upgrade is running: {APP_URL}"
 
     icon.run(setup=watch)
+
+
+# --------------------------------------------------------------------------- #
+# MCP connector: lets Claude Desktop / Claude Code on this PC use Upgrade
+# --------------------------------------------------------------------------- #
+def mcp_server_entry() -> dict:
+    """How an MCP client starts Upgrade's connector (app/upgrade_mcp, stdio)."""
+    return {
+        "command": python_exe(),
+        "args": ["-m", "upgrade_mcp"],
+        # PYTHONPATH is for non-Windows builds; the embeddable Python's ._pth
+        # already has ..\app on its path.
+        "env": {"UPGRADE_URL": f"http://127.0.0.1:{BACKEND_PORT}", "PYTHONPATH": str(ROOT / "app")},
+    }
+
+
+def claude_desktop_configs() -> list[Path]:
+    """Claude Desktop's config file(s): the regular install and the Microsoft Store one."""
+    if IS_WINDOWS:
+        paths = [Path(os.environ["APPDATA"]) / "Claude" / "claude_desktop_config.json"]
+        packages = Path(os.environ.get("LOCALAPPDATA", "")) / "Packages"
+        if packages.is_dir():
+            paths += [p / "LocalCache" / "Roaming" / "Claude" / "claude_desktop_config.json"
+                      for p in packages.glob("Claude_*") if (p / "LocalCache" / "Roaming" / "Claude").is_dir()]
+        return paths
+    if sys.platform == "darwin":
+        return [Path.home() / "Library/Application Support/Claude/claude_desktop_config.json"]
+    return [Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "Claude" / "claude_desktop_config.json"]
+
+
+def claude_code_command() -> str:
+    e = mcp_server_entry()
+    env = " ".join(f'-e {k}="{v}"' for k, v in e["env"].items())
+    return f'claude mcp add upgrade --scope user {env} -- "{e["command"]}" -m upgrade_mcp'
+
+
+def connect_claude_desktop() -> str:
+    """Add (or update) the "upgrade" MCP server in Claude Desktop's config. Returns a message for the user."""
+    entry = mcp_server_entry()
+    done, problems = [], []
+    for path in claude_desktop_configs():
+        try:
+            config = {}
+            if path.exists() and path.read_text(encoding="utf-8").strip():
+                config = json.loads(path.read_text(encoding="utf-8"))
+                shutil.copy2(path, path.with_name(path.name + ".bak"))
+            if not isinstance(config, dict):
+                raise ValueError("it is not a JSON object")
+            servers = config.setdefault("mcpServers", {})
+            if not isinstance(servers, dict):
+                raise ValueError('its "mcpServers" is not a JSON object')
+            servers["upgrade"] = entry
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + ".tmp")
+            tmp.write_text(json.dumps(config, indent=2), encoding="utf-8")
+            os.replace(tmp, path)
+            done.append(str(path))
+        except (OSError, ValueError) as e:
+            problems.append(f"{path}: {e}")
+    for p in done:
+        log(f"MCP: added Upgrade to {p}")
+    for p in problems:
+        log(f"MCP: could not update {p}")
+    msg = ("Upgrade was added to Claude Desktop. Quit and reopen Claude Desktop, then ask Claude to use "
+           "Upgrade (for example: \"Ask Upgrade's local model what the capital of France is\"). "
+           "Upgrade must be running.\n\n" if done else "")
+    if problems:
+        msg += "Could not update Claude Desktop's settings:\n" + "\n".join(problems) + "\n\n"
+    msg += "For Claude Code, run this once in a terminal:\n" + claude_code_command()
+    return msg
 
 
 _instance_lock = None
@@ -615,6 +693,10 @@ def main() -> int:
     DATA.mkdir(parents=True, exist_ok=True)
     LOGS.mkdir(parents=True, exist_ok=True)
     log(f"Upgrade desktop launcher: root={ROOT} data={DATA}")
+
+    if "--connect-claude" in sys.argv:
+        info_box("Connect Upgrade to Claude", connect_claude_desktop())
+        return 0
 
     if not single_instance():
         # Another launcher is starting or running Upgrade: wait for it, then just

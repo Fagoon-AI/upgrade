@@ -25,6 +25,10 @@ MSVC_WHEEL="msvc_runtime-$MSVC_VERSION-cp312-cp312-win_amd64.whl"
 MODEL_NAME="qwen2.5:1.5b"
 MODEL_URL="https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
 MODEL_FILE="qwen2.5-1.5b-instruct-q4_k_m.gguf"
+# Embedding model for the Knowledge Base (768 dims, zero-padded to 1536 by the backend).
+EMBED_NAME="nomic-embed-text"
+EMBED_URL="https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q8_0.gguf"
+EMBED_FILE="nomic-embed-text-v1.5.Q8_0.gguf"
 APP_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$REPO/pyproject.toml" | head -1)"
 
 say() { printf '\n==> %s\n' "$*"; }
@@ -42,6 +46,7 @@ mkdir -p "$STAGE"/{app,frontend,node,ollama,models,launcher}
 # --------------------------------------------------------------------------- #
 say "Downloading runtimes and the model (cached in $CACHE)"
 fetch "$MODEL_URL" "$MODEL_FILE"
+fetch "$EMBED_URL" "$EMBED_FILE"
 fetch "https://github.com/ollama/ollama/releases/download/$OLLAMA_VERSION/ollama-linux-amd64.tar.zst" "ollama-linux-amd64-$OLLAMA_VERSION.tar.zst"
 if [ "$TARGET" = windows ]; then
   fetch "https://github.com/ollama/ollama/releases/download/$OLLAMA_VERSION/ollama-windows-amd64.zip" "ollama-windows-amd64-$OLLAMA_VERSION.zip"
@@ -108,7 +113,7 @@ rm -f "$REQ_IN"
 
 # --------------------------------------------------------------------------- #
 say "Backend source"
-( cd "$REPO" && git ls-files -z src alembic alembic.ini scripts pyproject.toml \
+( cd "$REPO" && git ls-files -z src upgrade_mcp alembic alembic.ini scripts pyproject.toml \
   | xargs -0 -I{} cp --parents {} "$STAGE/app/" )
 
 # --------------------------------------------------------------------------- #
@@ -150,7 +155,7 @@ if [ "$TARGET" = windows ]; then
 fi
 
 # --------------------------------------------------------------------------- #
-say "Bundled model ($MODEL_NAME)"
+say "Bundled models ($MODEL_NAME, $EMBED_NAME)"
 PORT=11499
 OLLAMA_MODELS="$STAGE/models" OLLAMA_HOST="127.0.0.1:$PORT" "$BUILD_OLLAMA/bin/ollama" serve >"$OUT/ollama-build.log" 2>&1 &
 OPID=$!
@@ -158,6 +163,8 @@ trap 'kill $OPID 2>/dev/null || true' EXIT
 for _ in $(seq 1 30); do curl -sf "127.0.0.1:$PORT/api/version" >/dev/null && break; sleep 1; done
 printf 'FROM %s\n' "$CACHE/$MODEL_FILE" > "$OUT/Modelfile"
 OLLAMA_HOST="127.0.0.1:$PORT" "$BUILD_OLLAMA/bin/ollama" create "$MODEL_NAME" -f "$OUT/Modelfile" >/dev/null
+printf 'FROM %s\n' "$CACHE/$EMBED_FILE" > "$OUT/Modelfile"
+OLLAMA_HOST="127.0.0.1:$PORT" "$BUILD_OLLAMA/bin/ollama" create "$EMBED_NAME" -f "$OUT/Modelfile" >/dev/null
 kill $OPID; wait $OPID 2>/dev/null || true
 trap - EXIT
 rm -f "$OUT/Modelfile"
