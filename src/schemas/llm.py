@@ -7,7 +7,7 @@ from datetime import datetime
 class BaseLLMConfig(BaseModel):
     model: str
     max_tokens: Optional[int] = None
-    provider: Literal["openai", "hugging_face", "groq", "anthropic", "localhost", "gemini", "perplexity", "ollama"]
+    provider: Literal["openai", "hugging_face", "groq", "anthropic", "localhost", "gemini", "perplexity", "ollama", "cloudflare"]
     temperature: Optional[float] = 0.1
     top_p: Optional[float] = 0.1
     api_key: Optional[str] = None
@@ -15,7 +15,7 @@ class BaseLLMConfig(BaseModel):
 
 class LLMModelConfigCreate(BaseModel):
     name: str
-    provider: Literal["openai", "hugging_face", "groq", "anthropic", "localhost", "gemini", "perplexity", "ollama"]
+    provider: Literal["openai", "hugging_face", "groq", "anthropic", "localhost", "gemini", "perplexity", "ollama", "cloudflare"]
     model_id: Optional[str] = None
     api_key: Optional[str] = None
     features: Optional[List[Literal["chat", "agents", "workflow", "vibe_coder"]]] = Field(default_factory=list)
@@ -25,7 +25,7 @@ class LLMModelConfigCreate(BaseModel):
 
 class LLMModelConfigUpdate(BaseModel):
     name: Optional[str] = None
-    provider: Optional[Literal["openai", "hugging_face", "groq", "anthropic", "localhost", "gemini", "perplexity", "ollama"]]
+    provider: Optional[Literal["openai", "hugging_face", "groq", "anthropic", "localhost", "gemini", "perplexity", "ollama", "cloudflare"]]
     model_id: Optional[str] = None
     api_key: Optional[str] = None
     features: Optional[List[Literal["chat", "agents", "workflow", "vibe_coder"]]] = None

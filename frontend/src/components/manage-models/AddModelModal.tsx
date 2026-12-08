@@ -28,6 +28,7 @@ const PROVIDERS = [
   { id: Provider.ANTHROPIC, name: "Anthropic" },
   { id: Provider.PERPLEXITY, name: "Perplexity" },
   { id: Provider.LOCALHOST, name: "Localhost" },
+  { id: Provider.CLOUDFLARE, name: "Cloudflare Workers AI (free tier)" },
 ];
 
 interface AddModelModalProps {
@@ -240,7 +241,7 @@ export function AddModelModal({ isOpen, onClose, editingModelId }: AddModelModal
               <div className="space-y-2">
                 <label className="text-sm font-medium text-slate-700 dark:text-gray-300">Model ID</label>
                 <Input
-                  placeholder="e.g. gpt-4o, gemini-1.5-pro, deepseek-coder"
+                  placeholder={provider === Provider.CLOUDFLARE ? "e.g. @cf/meta/llama-3.1-8b-instruct" : "e.g. gpt-4o, gemini-1.5-pro, deepseek-coder"}
                   value={modelId}
                   onChange={(e) => setModelId(e.target.value)}
                   className="bg-slate-50 dark:bg-[#1e1e1e] border-slate-200 dark:border-gray-700 text-slate-850 dark:text-gray-200 focus-visible:ring-slate-300 dark:focus-visible:ring-gray-600"
@@ -265,11 +266,18 @@ export function AddModelModal({ isOpen, onClose, editingModelId }: AddModelModal
                 </label>
                 <Input
                   type="password"
-                  placeholder={editingModelId ? "••••••••••••" : "Enter your API key"}
+                  placeholder={editingModelId ? "••••••••••••" : provider === Provider.CLOUDFLARE ? "ACCOUNT_ID:API_TOKEN" : "Enter your API key"}
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
                   className="bg-slate-50 dark:bg-[#1e1e1e] border-slate-200 dark:border-gray-700 text-slate-850 dark:text-gray-200 focus-visible:ring-slate-300 dark:focus-visible:ring-gray-600"
                 />
+                {provider === Provider.CLOUDFLARE && (
+                  <p className="text-xs text-slate-500 dark:text-gray-400">
+                    Enter your Cloudflare account ID and an API token with Workers AI permissions, joined by a colon.
+                    Use <code>@cf/</code> models to stay within the free daily allowance: other model names on this
+                    endpoint are billed to your Cloudflare account.
+                  </p>
+                )}
               </div>
             </div>
 
