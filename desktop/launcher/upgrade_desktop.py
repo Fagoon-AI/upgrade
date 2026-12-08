@@ -51,7 +51,7 @@ else:
 LOGS = DATA / "logs"
 
 PG_PORT = 54329
-OLLAMA_PORT = 11435
+OLLAMA_PORTS = range(11435, 11455)  # first free one is used; only Upgrade talks to it
 BACKEND_PORT = 8000
 FRONTEND_PORT = 3000
 APP_URL = f"http://localhost:{FRONTEND_PORT}"
@@ -101,6 +101,19 @@ def port_in_use(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(0.5)
         return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def port_owner(port: int) -> str:
+    """Name of the program listening on a port, for error messages."""
+    try:
+        import psutil
+
+        for c in psutil.net_connections(kind="tcp"):
+            if c.laddr and c.laddr.port == port and c.status == psutil.CONN_LISTEN and c.pid:
+                return f"{psutil.Process(c.pid).name()} (process {c.pid})"
+    except Exception:
+        pass
+    return "another program"
 
 
 def http_ok(url: str, timeout: float = 3.0) -> bool:
@@ -206,6 +219,7 @@ class Launcher:
         self.ready = threading.Event()
         self.failed: str | None = None
         self._stopping = False
+        self.ollama_port = OLLAMA_PORTS[0]
 
     # -- process plumbing ---------------------------------------------------
     def env(self) -> dict:
@@ -216,8 +230,8 @@ class Launcher:
             "LITE_MODE": "true",
             "WEB_CONCURRENCY": "1",
             "DATABASE_URL": cfg["DATABASE_URL"],
-            "OLLAMA_HOST": f"127.0.0.1:{OLLAMA_PORT}",
-            "OLLAMA_BASE_URL": f"http://127.0.0.1:{OLLAMA_PORT}",
+            "OLLAMA_HOST": f"127.0.0.1:{self.ollama_port}",
+            "OLLAMA_BASE_URL": f"http://127.0.0.1:{self.ollama_port}",
             "FALLBACK_MODEL_PROVIDER": "ollama",
             "FALLBACK_MODEL_NAME": BUNDLED_MODEL,
             "PYTHONUTF8": "1",
@@ -284,13 +298,44 @@ class Launcher:
         return cfg
 
     # -- steps --------------------------------------------------------------
+    def stop_leftovers(self) -> None:
+        """Stop processes an earlier Upgrade run left behind (it crashed, or was
+        killed): anything running from the install folder except this launcher.
+        Only one launcher runs at a time (see single_instance), so they're stale."""
+        if (self.pgdata / "postmaster.pid").exists():
+            subprocess.run([pg_bin("pg_ctl"), "-D", str(self.pgdata), "-m", "fast", "-w", "stop"],
+                           creationflags=_NO_WINDOW, capture_output=True)
+        try:
+            import psutil
+        except ImportError:
+            return
+        me = psutil.Process()
+        keep = {me.pid, *(p.pid for p in me.parents())}
+        root = str(ROOT.resolve()).lower()
+        stale = []
+        for proc in psutil.process_iter(["pid", "exe", "name"]):
+            try:
+                exe = (proc.info["exe"] or "").lower()
+                if proc.info["pid"] not in keep and exe.startswith(root):
+                    stale.append(proc)
+            except (psutil.Error, OSError):
+                continue
+        for proc in stale:
+            log(f"stopping leftover process from an earlier run: {proc.info['name']} (pid {proc.pid})")
+            try:
+                proc.kill()
+            except psutil.Error:
+                pass
+        psutil.wait_procs(stale, timeout=10)
+
     def check_ports(self) -> None:
-        busy = [p for p in (FRONTEND_PORT, BACKEND_PORT, OLLAMA_PORT) if port_in_use(p)]
+        busy = [p for p in (FRONTEND_PORT, BACKEND_PORT) if port_in_use(p)]
         if busy:
             raise StartupError(
-                "Upgrade needs these ports, but another program is using them: "
-                + ", ".join(map(str, busy))
-                + ". Close that program (or a running `fagoon up`) and start Upgrade again."
+                "Upgrade needs ports 3000 and 8000, but "
+                + "; ".join(f"port {p} is used by {port_owner(p)}" for p in busy)
+                + ". Close that program (for example a running `fagoon up`, or another web "
+                "development server) and start Upgrade again."
             )
 
     def start_postgres(self) -> None:
@@ -348,11 +393,17 @@ class Launcher:
     def start_ollama(self) -> None:
         self.status = "Starting the local AI model…"
         exe = ROOT / "ollama" / (("ollama" + EXE) if IS_WINDOWS else "bin/ollama")
+        free = [p for p in OLLAMA_PORTS if not port_in_use(p)]
+        if not free:
+            raise StartupError(f"No free port for the local AI model (tried {OLLAMA_PORTS.start}-{OLLAMA_PORTS.stop - 1}).")
+        self.ollama_port = free[0]
+        if self.ollama_port != OLLAMA_PORTS[0]:
+            log(f"port {OLLAMA_PORTS[0]} is taken by another program; Ollama uses {self.ollama_port}")
         env = self.env()
         env["OLLAMA_MODELS"] = str(ROOT / "models")
         env["OLLAMA_KEEP_ALIVE"] = "30m"
         proc = self.spawn("ollama", [str(exe), "serve"], cwd=ROOT / "ollama", env=env)
-        wait_for(lambda: http_ok(f"http://127.0.0.1:{OLLAMA_PORT}/api/version"), "Ollama", 60, proc,
+        wait_for(lambda: http_ok(f"http://127.0.0.1:{self.ollama_port}/api/version"), "Ollama", 60, proc,
                  LOGS / "ollama.log")
 
     def migrate(self) -> None:
@@ -418,6 +469,7 @@ class Launcher:
 
     def start_all(self) -> None:
         try:
+            self.stop_leftovers()
             self.check_ports()
             self.start_postgres()
             self.start_ollama()
@@ -503,6 +555,35 @@ def run_tray(launcher: Launcher) -> None:
     icon.run(setup=watch)
 
 
+_instance_lock = None
+
+
+def single_instance() -> bool:
+    """True if this is the only Upgrade launcher running for this user."""
+    global _instance_lock
+    if IS_WINDOWS:
+        import ctypes
+
+        _instance_lock = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\FagoonUpgradeLauncher")
+        return ctypes.windll.kernel32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
+    import fcntl
+
+    _instance_lock = open(DATA / "launcher.lock", "w")
+    try:
+        fcntl.flock(_instance_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def info_box(title: str, text: str) -> None:
+    log(f"{title}: {text}")
+    if IS_WINDOWS:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, text, title, 0x40)  # MB_ICONINFORMATION
+
+
 def already_running() -> bool:
     """A second launch just opens the browser if Upgrade is already up."""
     return http_ok(f"http://127.0.0.1:{FRONTEND_PORT}/") and http_ok(f"http://127.0.0.1:{BACKEND_PORT}/docs")
@@ -513,7 +594,21 @@ def main() -> int:
     LOGS.mkdir(parents=True, exist_ok=True)
     log(f"Upgrade desktop launcher: root={ROOT} data={DATA}")
 
-    if already_running():
+    if not single_instance():
+        # Another launcher is starting or running Upgrade: wait for it, then just
+        # open the browser instead of starting a second copy.
+        log("Upgrade is already running; waiting for it to be ready")
+        deadline = time.time() + 600
+        while time.time() < deadline:
+            if already_running():
+                webbrowser.open(APP_URL)
+                return 0
+            time.sleep(2)
+        info_box("Upgrade", "Upgrade is already starting. Look for its icon in the system tray; "
+                 "it opens your browser when it's ready.")
+        return 0
+
+    if already_running():  # e.g. `fagoon up` serves it already
         webbrowser.open(APP_URL)
         return 0
 
