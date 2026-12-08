@@ -14,7 +14,7 @@ import { IoShieldCheckmark } from "react-icons/io5";
 import GradientBackground from "@/components/GradientBackground";
 
 // Use environment variables for API URLs
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "https://fagoon.tech";
+const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "";
 
 const Spinner = () => (
   <div className="flex justify-center items-center">

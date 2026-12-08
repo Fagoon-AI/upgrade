@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const backendUrl = process.env.NEXT_PUBLIC_BASE_URL || process.env.API_BASE_URL || "https://fagoon.tech";
+    const backendUrl = process.env.API_BASE_URL || process.env.NEXT_PUBLIC_BASE_URL || "http://127.0.0.1:8000";
     
     // Direct forward to the backend's dedicated code generation endpoint
     const res = await fetch(`${backendUrl}/api/code`, {

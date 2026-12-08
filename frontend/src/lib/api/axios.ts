@@ -11,7 +11,7 @@ const axiosInstance = axios.create({
 });
 
 export const axiosServer = axios.create({
-  baseURL: process.env.API_BASE_URL || "https://fagoon.tech",
+  baseURL: process.env.API_BASE_URL || "http://127.0.0.1:8000",
   headers: {
     "Content-Type": "application/json",
     Accept: "application/json",
@@ -20,7 +20,7 @@ export const axiosServer = axios.create({
 });
 
 export const axiosStream = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_BASE_URL || process.env.API_BASE_URL || "https://fagoon.tech",
+  baseURL: process.env.NEXT_PUBLIC_BASE_URL || "",
   headers: {
     "Content-Type": "application/json",
     Accept: "application/json",
