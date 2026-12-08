@@ -229,7 +229,6 @@ app = FastAPI(
         {"name": "Docs", "description": "Endpoints for Google Docs operations"},
         {"name": "AI Services", "description": "Endpoints for AI-powered features like summarization and reply generation"},
     ],
-    security=[{"APIKeyHeader": []}],
     swagger_ui_parameters={"docExpansion": "none"},
     swagger_ui_init_oauth={
         "clientId": system_setting.GOOGLE_CLIENT_ID,

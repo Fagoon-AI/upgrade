@@ -104,6 +104,7 @@ class Settings(BaseSettings):
     ELEVENLABS_API_KEY: Optional[str] = None
     GOOGLE_API_KEY: Optional[str] = None
     ANTHROPIC_API_KEY: Optional[str] = None
+    OLLAMA_BASE_URL: Optional[str] = None
     ENV: str = "development"
 
     # PostgreSQL Connection
