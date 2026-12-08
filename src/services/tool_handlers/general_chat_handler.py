@@ -22,8 +22,12 @@ class GeneralChatHandler(BaseToolHandler):
                     services = PostgresServices(session)
                     configs = await services.get_llm_model_configs_by_user_id(uuid.UUID(str(self.context.user_id)))
                     
-                    # Filter for configs that have an api_key and are not deleted
-                    valid_configs = [c for c in configs if c.api_key]
+                    # Usable configs: those with an api_key, plus local providers
+                    # (Ollama, localhost) that don't need one.
+                    valid_configs = [
+                        c for c in configs
+                        if c.api_key or (c.provider or "").lower() in ("ollama", "localhost")
+                    ]
                     if valid_configs:
                         # Grab the first custom configured provider
                         chosen_config = valid_configs[0]

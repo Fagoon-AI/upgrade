@@ -1,0 +1,548 @@
+"""Upgrade desktop launcher.
+
+Starts everything Upgrade needs on this computer, with no Docker:
+
+  1. Postgres 16 + pgvector (bundled by the ``pgserver`` wheel), on 127.0.0.1:54329
+  2. Ollama with the bundled model, on 127.0.0.1:11435
+  3. Database migrations and the default admin user
+  4. The FastAPI backend on 127.0.0.1:8000
+  5. The Next.js frontend on 127.0.0.1:3000
+
+then opens http://localhost:3000 in the browser and sits in the system tray
+until the user chooses Quit, which stops everything again.
+
+Install layout (UPGRADE_ROOT, the folder above this file):
+
+  python/    Python 3.12 with every backend dependency (Windows: embeddable build)
+  app/       backend source (src/, alembic/, alembic.ini, scripts/)
+  frontend/  Next.js standalone build (server.js, .next/, public/)
+  node/      Node.js runtime
+  ollama/    Ollama runtime
+  models/    Ollama model store with the bundled model
+  launcher/  this file
+
+User data lives outside the install folder so updates and uninstalls keep it:
+%LOCALAPPDATA%\\Upgrade on Windows, ~/.local/share/upgrade-desktop elsewhere.
+"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+IS_WINDOWS = os.name == "nt"
+EXE = ".exe" if IS_WINDOWS else ""
+
+ROOT = Path(os.environ.get("UPGRADE_ROOT") or Path(__file__).resolve().parent.parent)
+if IS_WINDOWS:
+    DATA = Path(os.environ.get("UPGRADE_DATA") or Path(os.environ["LOCALAPPDATA"]) / "Upgrade")
+else:
+    DATA = Path(os.environ.get("UPGRADE_DATA") or Path.home() / ".local/share/upgrade-desktop")
+LOGS = DATA / "logs"
+
+PG_PORT = 54329
+OLLAMA_PORT = 11435
+BACKEND_PORT = 8000
+FRONTEND_PORT = 3000
+APP_URL = f"http://localhost:{FRONTEND_PORT}"
+BUNDLED_MODEL = os.environ.get("UPGRADE_MODEL", "qwen2.5:1.5b")
+DB_USER = "fagoon"
+DB_NAME = "fagoon"
+
+# Child processes never get a console window on Windows.
+_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
+
+
+class StartupError(Exception):
+    """Something the user has to fix; the message is shown to them as is."""
+
+
+# --------------------------------------------------------------------------- #
+# Small helpers
+# --------------------------------------------------------------------------- #
+def log(msg: str) -> None:
+    line = f"{time.strftime('%H:%M:%S')} {msg}"
+    try:
+        with open(LOGS / "launcher.log", "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+    if sys.stdout:
+        try:
+            print(line, flush=True)
+        except Exception:
+            pass
+
+
+def python_exe() -> str:
+    # Children use the console interpreter (hidden by CREATE_NO_WINDOW), so
+    # their output can be captured in the log files.
+    p = ROOT / "python" / (("python" + EXE) if IS_WINDOWS else "bin/python3")
+    return str(p) if p.exists() else sys.executable
+
+
+def pg_bin(name: str) -> str:
+    import pgserver  # bundled wheel: Postgres 16 + pgvector
+
+    return str(Path(pgserver.__file__).parent / "pginstall" / "bin" / (name + EXE))
+
+
+def port_in_use(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def http_ok(url: str, timeout: float = 3.0) -> bool:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.status < 500
+    except urllib.error.HTTPError as e:
+        return e.code < 500
+    except Exception:
+        return False
+
+
+def wait_for(check, what: str, seconds: int, proc: subprocess.Popen | None = None, logfile: Path | None = None) -> None:
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if check():
+            log(f"{what} is ready")
+            return
+        if proc is not None and proc.poll() is not None:
+            break
+        time.sleep(1)
+    hint = f" See {logfile}." if logfile else ""
+    raise StartupError(f"{what} did not start.{hint}")
+
+
+def message_box(title: str, text: str) -> None:
+    log(f"{title}: {text}")
+    if IS_WINDOWS:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, text, title, 0x10)  # MB_ICONERROR
+
+
+# --------------------------------------------------------------------------- #
+# Windows job object: if the launcher dies, Windows kills its children too.
+# --------------------------------------------------------------------------- #
+_job = None
+
+
+def _make_job():
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.windll.kernel32
+    job = k32.CreateJobObjectW(None, None)
+
+    class IO_COUNTERS(ctypes.Structure):
+        _fields_ = [(n, ctypes.c_ulonglong) for n in (
+            "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+            "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+    class BASIC(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class EXTENDED(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", BASIC),
+            ("IoInfo", IO_COUNTERS),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    info = EXTENDED()
+    info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))
+    return job
+
+
+def _add_to_job(proc: subprocess.Popen) -> None:
+    global _job
+    if not IS_WINDOWS:
+        return
+    try:
+        import ctypes
+
+        if _job is None:
+            _job = _make_job()
+        ctypes.windll.kernel32.AssignProcessToJobObject(_job, int(proc._handle))
+    except Exception as e:  # best effort only
+        log(f"job object: {e}")
+
+
+# --------------------------------------------------------------------------- #
+# The services
+# --------------------------------------------------------------------------- #
+class Launcher:
+    def __init__(self) -> None:
+        self.procs: list[tuple[str, subprocess.Popen]] = []
+        self.pgdata = DATA / "pgdata"
+        self.status = "Starting…"
+        self.ready = threading.Event()
+        self.failed: str | None = None
+        self._stopping = False
+
+    # -- process plumbing ---------------------------------------------------
+    def env(self) -> dict:
+        cfg = self.config()
+        env = os.environ.copy()
+        env.update({
+            "DATA_DIR": str(DATA),
+            "LITE_MODE": "true",
+            "WEB_CONCURRENCY": "1",
+            "DATABASE_URL": cfg["DATABASE_URL"],
+            "OLLAMA_HOST": f"127.0.0.1:{OLLAMA_PORT}",
+            "OLLAMA_BASE_URL": f"http://127.0.0.1:{OLLAMA_PORT}",
+            "FALLBACK_MODEL_PROVIDER": "ollama",
+            "FALLBACK_MODEL_NAME": BUNDLED_MODEL,
+            "PYTHONUTF8": "1",
+            "PYTHONIOENCODING": "utf-8",
+            "PYTHONUNBUFFERED": "1",
+            "PYTHONPATH": str(ROOT / "app"),
+        })
+        return env
+
+    def spawn(self, name: str, args: list[str], cwd: Path, env: dict | None = None) -> subprocess.Popen:
+        logfile = LOGS / f"{name}.log"
+        fh = open(logfile, "ab")
+        log(f"starting {name}: {' '.join(args)}")
+        proc = subprocess.Popen(
+            args, cwd=str(cwd), env=env or self.env(), stdout=fh, stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW,
+        )
+        _add_to_job(proc)
+        self.procs.append((name, proc))
+        return proc
+
+    def run(self, name: str, args: list[str], cwd: Path, env: dict | None = None, timeout: int = 600) -> None:
+        logfile = LOGS / f"{name}.log"
+        log(f"running {name}: {' '.join(args)}")
+        with open(logfile, "ab") as fh:
+            r = subprocess.run(
+                args, cwd=str(cwd), env=env or self.env(), stdout=fh, stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW, timeout=timeout,
+            )
+        if r.returncode != 0:
+            raise StartupError(f"{name} failed (exit code {r.returncode}). See {logfile}.")
+
+    # -- config -------------------------------------------------------------
+    def config(self) -> dict:
+        """<DATA>/config.json, created on first run with fresh secrets.
+
+        The backend reads the same file (see src/core/bootstrap.py)."""
+        path = DATA / "config.json"
+        cfg: dict = {}
+        if path.exists():
+            try:
+                cfg = json.loads(path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                cfg = {}
+        changed = False
+        if not cfg.get("desktop_db_password"):
+            cfg["desktop_db_password"] = secrets.token_urlsafe(24)
+            changed = True
+        url = (f"postgresql+asyncpg://{DB_USER}:{cfg['desktop_db_password']}"
+               f"@127.0.0.1:{PG_PORT}/{DB_NAME}")
+        if cfg.get("DATABASE_URL") != url:
+            cfg["DATABASE_URL"] = url
+            changed = True
+        if not cfg.get("jwt_secret"):
+            cfg["jwt_secret"] = secrets.token_urlsafe(48)
+            changed = True
+        if not cfg.get("encryption_key"):
+            from cryptography.fernet import Fernet
+
+            cfg["encryption_key"] = Fernet.generate_key().decode()
+            changed = True
+        if changed:
+            path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        return cfg
+
+    # -- steps --------------------------------------------------------------
+    def check_ports(self) -> None:
+        busy = [p for p in (FRONTEND_PORT, BACKEND_PORT, OLLAMA_PORT) if port_in_use(p)]
+        if busy:
+            raise StartupError(
+                "Upgrade needs these ports, but another program is using them: "
+                + ", ".join(map(str, busy))
+                + ". Close that program (or a running `fagoon up`) and start Upgrade again."
+            )
+
+    def start_postgres(self) -> None:
+        self.status = "Starting the database…"
+        cfg = self.config()
+        if not (self.pgdata / "PG_VERSION").exists():
+            log("first run: creating the database cluster")
+            if self.pgdata.exists():
+                shutil.rmtree(self.pgdata)  # a half-finished earlier attempt
+            pwfile = DATA / "pw.tmp"
+            pwfile.write_text(cfg["desktop_db_password"], encoding="utf-8")
+            try:
+                self.run("initdb", [
+                    pg_bin("initdb"), "-D", str(self.pgdata), "-U", DB_USER,
+                    "--pwfile", str(pwfile), "--auth=scram-sha-256",
+                    "--encoding=UTF8", "--locale=C",
+                ], cwd=DATA)
+            finally:
+                pwfile.unlink(missing_ok=True)
+
+        # A previous run that was killed can leave postgres running or a stale
+        # pid file; pg_ctl copes with both.
+        if port_in_use(PG_PORT):
+            log("database already running from an earlier session; restarting it")
+            subprocess.run([pg_bin("pg_ctl"), "-D", str(self.pgdata), "-m", "fast", "-w", "stop"],
+                           creationflags=_NO_WINDOW, capture_output=True)
+        self.run("postgres-start", [
+            pg_bin("pg_ctl"), "-D", str(self.pgdata), "-l", str(LOGS / "postgres.log"), "-w", "-t", "60",
+            "-o", f"-p {PG_PORT} -c listen_addresses=127.0.0.1", "start",
+        ], cwd=DATA)
+        self.pg_started = True
+
+        # Create the database and the extensions the backend needs.
+        import asyncio
+
+        import asyncpg
+
+        async def prepare():
+            pw = cfg["desktop_db_password"]
+            conn = await asyncpg.connect(host="127.0.0.1", port=PG_PORT, user=DB_USER, password=pw, database="postgres")
+            try:
+                if not await conn.fetchval("SELECT 1 FROM pg_database WHERE datname=$1", DB_NAME):
+                    await conn.execute(f'CREATE DATABASE "{DB_NAME}"')
+            finally:
+                await conn.close()
+            conn = await asyncpg.connect(host="127.0.0.1", port=PG_PORT, user=DB_USER, password=pw, database=DB_NAME)
+            try:
+                await conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+            finally:
+                await conn.close()
+
+        asyncio.run(prepare())
+        log("database is ready")
+
+    def start_ollama(self) -> None:
+        self.status = "Starting the local AI model…"
+        exe = ROOT / "ollama" / (("ollama" + EXE) if IS_WINDOWS else "bin/ollama")
+        env = self.env()
+        env["OLLAMA_MODELS"] = str(ROOT / "models")
+        env["OLLAMA_KEEP_ALIVE"] = "30m"
+        proc = self.spawn("ollama", [str(exe), "serve"], cwd=ROOT / "ollama", env=env)
+        wait_for(lambda: http_ok(f"http://127.0.0.1:{OLLAMA_PORT}/api/version"), "Ollama", 60, proc,
+                 LOGS / "ollama.log")
+
+    def migrate(self) -> None:
+        self.status = "Preparing the database…"
+        app = ROOT / "app"
+        self.run("migrations", [python_exe(), "-m", "alembic", "upgrade", "heads"], cwd=app)
+        self.run("seed-user", [python_exe(), "scripts/auto_setup_user.py"], cwd=app)
+
+    def start_backend(self) -> None:
+        self.status = "Starting the backend…"
+        proc = self.spawn("backend", [
+            python_exe(), "-m", "uvicorn", "src.launch_server:app",
+            "--host", "127.0.0.1", "--port", str(BACKEND_PORT), "--workers", "1",
+        ], cwd=ROOT / "app")
+        wait_for(lambda: http_ok(f"http://127.0.0.1:{BACKEND_PORT}/docs"), "The backend", 300, proc,
+                 LOGS / "backend.log")
+
+    def register_bundled_model(self) -> None:
+        """First run only: add the bundled model under Manage Models for the
+        default admin, so chat works without any API key."""
+        path = DATA / "config.json"
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+        if cfg.get("desktop_model_registered"):
+            return
+        api = f"http://127.0.0.1:{BACKEND_PORT}/api/v1"
+
+        def call(method: str, url: str, body: dict | None = None, token: str | None = None):
+            req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body else None)
+            req.add_header("Content-Type", "application/json")
+            if token:
+                req.add_header("Authorization", f"Bearer {token}")
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.loads(r.read() or b"null")
+
+        try:
+            login = call("POST", f"{api}/auth/login",
+                         {"email": "admin@fagoon.ai", "password": "adminpassword123"})
+            token = (login or {}).get("token")
+            if token:
+                existing = call("GET", f"{api}/llm-models", token=token) or []
+                if not any(m.get("provider") == "ollama" and m.get("model_id") == BUNDLED_MODEL for m in existing):
+                    call("POST", f"{api}/llm-models", {
+                        "name": "Qwen2.5 1.5B (local)",
+                        "provider": "ollama",
+                        "model_id": BUNDLED_MODEL,
+                        "features": ["chat", "agents", "workflow", "vibe_coder"],
+                    }, token=token)
+                    log(f"registered the bundled model {BUNDLED_MODEL}")
+        except Exception as e:  # e.g. the admin password was already changed
+            log(f"could not register the bundled model (add it under Manage Models): {e}")
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+        cfg["desktop_model_registered"] = True
+        path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+    def start_frontend(self) -> None:
+        self.status = "Starting the web interface…"
+        env = self.env()
+        env.update({"PORT": str(FRONTEND_PORT), "HOSTNAME": "127.0.0.1", "NODE_ENV": "production"})
+        node = ROOT / "node" / (("node" + EXE) if IS_WINDOWS else "bin/node")
+        proc = self.spawn("frontend", [str(node), "server.js"], cwd=ROOT / "frontend", env=env)
+        wait_for(lambda: http_ok(f"http://127.0.0.1:{FRONTEND_PORT}/"), "The web interface", 120, proc,
+                 LOGS / "frontend.log")
+
+    def start_all(self) -> None:
+        try:
+            self.check_ports()
+            self.start_postgres()
+            self.start_ollama()
+            self.migrate()
+            self.start_backend()
+            self.register_bundled_model()
+            self.start_frontend()
+            self.status = "Running"
+            log(f"Upgrade is running at {APP_URL}")
+            webbrowser.open(APP_URL)
+        except StartupError as e:
+            self.failed = str(e)
+        except Exception as e:
+            log(traceback.format_exc())
+            self.failed = f"Unexpected error: {e}. See {LOGS / 'launcher.log'}."
+        finally:
+            self.ready.set()
+
+    def stop_all(self) -> None:
+        if self._stopping:
+            return
+        self._stopping = True
+        log("stopping")
+        for name, proc in reversed(self.procs):
+            if proc.poll() is None:
+                proc.terminate()
+        for name, proc in reversed(self.procs):
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        if getattr(self, "pg_started", False):
+            subprocess.run([pg_bin("pg_ctl"), "-D", str(self.pgdata), "-m", "fast", "-w", "stop"],
+                           creationflags=_NO_WINDOW, capture_output=True)
+        log("stopped")
+
+
+# --------------------------------------------------------------------------- #
+# Tray icon
+# --------------------------------------------------------------------------- #
+def run_tray(launcher: Launcher) -> None:
+    import pystray
+    from PIL import Image
+
+    icon_path = ROOT / "launcher" / "upgrade.png"
+    image = Image.open(icon_path) if icon_path.exists() else Image.new("RGB", (64, 64), (91, 33, 182))
+
+    def on_open(icon, item):
+        webbrowser.open(APP_URL)
+
+    def on_logs(icon, item):
+        if IS_WINDOWS:
+            os.startfile(str(LOGS))  # type: ignore[attr-defined]
+
+    def on_quit(icon, item):
+        icon.title = "Upgrade: stopping…"
+        launcher.stop_all()
+        icon.stop()
+
+    icon = pystray.Icon("Upgrade", image, "Upgrade: starting…", menu=pystray.Menu(
+        pystray.MenuItem("Open Upgrade", on_open, default=True),
+        pystray.MenuItem("Show logs", on_logs),
+        pystray.MenuItem("Quit Upgrade", on_quit),
+    ))
+
+    def watch(icon):
+        icon.visible = True
+        try:
+            icon.notify("Upgrade is starting. Your browser opens when it's ready "
+                        "(the first start takes a minute or two).", "Upgrade")
+        except Exception:
+            pass
+        while not launcher.ready.wait(1):
+            icon.title = f"Upgrade: {launcher.status}"[:127]
+        if launcher.failed:
+            icon.title = "Upgrade: failed to start"
+            message_box("Upgrade could not start", launcher.failed)
+            launcher.stop_all()
+            icon.stop()
+        else:
+            icon.title = f"Upgrade is running: {APP_URL}"
+
+    icon.run(setup=watch)
+
+
+def already_running() -> bool:
+    """A second launch just opens the browser if Upgrade is already up."""
+    return http_ok(f"http://127.0.0.1:{FRONTEND_PORT}/") and http_ok(f"http://127.0.0.1:{BACKEND_PORT}/docs")
+
+
+def main() -> int:
+    DATA.mkdir(parents=True, exist_ok=True)
+    LOGS.mkdir(parents=True, exist_ok=True)
+    log(f"Upgrade desktop launcher: root={ROOT} data={DATA}")
+
+    if already_running():
+        webbrowser.open(APP_URL)
+        return 0
+
+    launcher = Launcher()
+    worker = threading.Thread(target=launcher.start_all, daemon=True)
+    worker.start()
+
+    headless = "--no-tray" in sys.argv or os.environ.get("UPGRADE_NO_TRAY")
+    if headless:
+        launcher.ready.wait()
+        if launcher.failed:
+            message_box("Upgrade could not start", launcher.failed)
+            launcher.stop_all()
+            return 1
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            launcher.stop_all()
+        return 0
+
+    try:
+        run_tray(launcher)
+    finally:
+        launcher.stop_all()
+    return 1 if launcher.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

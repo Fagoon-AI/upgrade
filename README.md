@@ -25,6 +25,9 @@
 - **Python 3.11+** — [Download here](https://www.python.org/downloads/)
 - **pipx** (recommended) — Install with: `pip install pipx`
 
+> **On Windows and don't want Docker?** Use the desktop installer instead: one download with
+> everything included, even a small local AI model. See [desktop/README.md](desktop/README.md).
+
 ### Install & Run
 
 ```bash

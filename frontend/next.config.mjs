@@ -1,5 +1,10 @@
 /** @type {import('next').NextConfig} */
+// The desktop app (desktop/build) sets NEXT_DESKTOP_BUILD=1 to get a
+// self-contained server (.next/standalone) that runs with a plain node binary.
+const desktop = process.env.NEXT_DESKTOP_BUILD === "1";
+
 const nextConfig = {
+  ...(desktop ? { output: "standalone" } : {}),
   async rewrites() {
     return [
       {
@@ -21,6 +26,8 @@ const nextConfig = {
     ];
   },
   images: {
+    // No sharp binary is shipped with the desktop app, so skip optimization there.
+    unoptimized: desktop,
     remotePatterns: [
       {
         protocol: "https",
