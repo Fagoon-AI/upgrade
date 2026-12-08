@@ -2,8 +2,12 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 
 export function useWebSocket() {
-    // Same default as deploy/Dockerfile, so a source checkout works without extra setup.
-    const url = process.env.NEXT_PUBLIC_WEBSOCKET_URL || 'ws://localhost:8000/ws-api'
+    // Default to the research socket (/api/v1/ws) on the frontend's own origin:
+    // next.config.mjs proxies /api/v1/* to the backend, so this also works behind a
+    // single public URL (e.g. a Cloudflare Tunnel).
+    const url = process.env.NEXT_PUBLIC_WEBSOCKET_URL || (typeof window !== 'undefined'
+        ? `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/api/v1/ws`
+        : '')
 
     const socketRef = useRef<WebSocket | null>(null)
     const [isConnected, setIsConnected] = useState(false)
@@ -33,6 +37,7 @@ export function useWebSocket() {
     }, [])
 
     useEffect(() => {
+        if (!url) return
         const socket = new WebSocket(url)
         socketRef.current = socket
 
