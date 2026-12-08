@@ -116,9 +116,12 @@ def port_owner(port: int) -> str:
     return "another program"
 
 
+_direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def http_ok(url: str, timeout: float = 3.0) -> bool:
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
+        with _direct.open(url, timeout=timeout) as r:
             return r.status < 500
     except urllib.error.HTTPError as e:
         return e.code < 500
@@ -234,6 +237,9 @@ class Launcher:
             "OLLAMA_BASE_URL": f"http://127.0.0.1:{self.ollama_port}",
             "FALLBACK_MODEL_PROVIDER": "ollama",
             "FALLBACK_MODEL_NAME": BUNDLED_MODEL,
+            # Local services must never go through a system or corporate proxy.
+            "NO_PROXY": "127.0.0.1,localhost",
+            "no_proxy": "127.0.0.1,localhost",
             "PYTHONUTF8": "1",
             "PYTHONIOENCODING": "utf-8",
             "PYTHONUNBUFFERED": "1",
@@ -422,41 +428,57 @@ class Launcher:
                  LOGS / "backend.log")
 
     def register_bundled_model(self) -> None:
-        """First run only: add the bundled model under Manage Models for the
-        default admin, so chat works without any API key."""
-        path = DATA / "config.json"
-        cfg = json.loads(path.read_text(encoding="utf-8"))
-        if cfg.get("desktop_model_registered"):
-            return
+        """Make sure the bundled model is listed under Manage Models for the default
+        admin, so chat works without any API key. Checked on every start (adding
+        it only when missing), so a failed earlier attempt fixes itself."""
         api = f"http://127.0.0.1:{BACKEND_PORT}/api/v1"
+        # Talk to our own backend directly, never through a system proxy.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
         def call(method: str, url: str, body: dict | None = None, token: str | None = None):
             req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body else None)
             req.add_header("Content-Type", "application/json")
             if token:
                 req.add_header("Authorization", f"Bearer {token}")
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with opener.open(req, timeout=30) as r:
                 return json.loads(r.read() or b"null")
+
+        try:
+            tags = call("GET", f"http://127.0.0.1:{self.ollama_port}/api/tags") or {}
+            names = [m.get("name") for m in tags.get("models", [])]
+            log(f"models available in Ollama: {names}")
+            if BUNDLED_MODEL not in names:
+                log(f"WARNING: the bundled model {BUNDLED_MODEL} is not in {ROOT / 'models'}")
+        except Exception as e:
+            log(f"could not list Ollama models: {e}")
 
         try:
             login = call("POST", f"{api}/auth/login",
                          {"email": "admin@fagoon.ai", "password": "adminpassword123"})
-            token = (login or {}).get("token")
-            if token:
-                existing = call("GET", f"{api}/llm-models", token=token) or []
-                if not any(m.get("provider") == "ollama" and m.get("model_id") == BUNDLED_MODEL for m in existing):
-                    call("POST", f"{api}/llm-models", {
-                        "name": "Qwen2.5 1.5B (local)",
-                        "provider": "ollama",
-                        "model_id": BUNDLED_MODEL,
-                        "features": ["chat", "agents", "workflow", "vibe_coder"],
-                    }, token=token)
-                    log(f"registered the bundled model {BUNDLED_MODEL}")
-        except Exception as e:  # e.g. the admin password was already changed
-            log(f"could not register the bundled model (add it under Manage Models): {e}")
-        cfg = json.loads(path.read_text(encoding="utf-8"))
-        cfg["desktop_model_registered"] = True
-        path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        except Exception as e:
+            # Most likely the admin password was changed: leave the models alone.
+            log(f"not checking the bundled model's registration (admin login: {e})")
+            return
+        token = (login or {}).get("token")
+        if not token:
+            log(f"not checking the bundled model's registration (admin login answered {login})")
+            return
+        try:
+            existing = call("GET", f"{api}/llm-models", token=token) or []
+            if any(m.get("provider") == "ollama" and m.get("model_id") == BUNDLED_MODEL for m in existing):
+                log(f"the bundled model {BUNDLED_MODEL} is registered")
+                return
+            call("POST", f"{api}/llm-models", {
+                "name": "Qwen2.5 1.5B (local)",
+                "provider": "ollama",
+                "model_id": BUNDLED_MODEL,
+                "features": ["chat", "agents", "workflow", "vibe_coder"],
+            }, token=token)
+            log(f"registered the bundled model {BUNDLED_MODEL}")
+        except urllib.error.HTTPError as e:
+            log(f"could not register the bundled model: HTTP {e.code} {e.read()[:500]!r}")
+        except Exception as e:
+            log(f"could not register the bundled model: {e}")
 
     def start_frontend(self) -> None:
         self.status = "Starting the web interface…"

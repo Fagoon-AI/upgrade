@@ -28,6 +28,7 @@ const PROVIDERS = [
   { id: Provider.ANTHROPIC, name: "Anthropic" },
   { id: Provider.PERPLEXITY, name: "Perplexity" },
   { id: Provider.LOCALHOST, name: "Localhost" },
+  { id: Provider.OLLAMA, name: "Ollama (local, no API key)" },
   { id: Provider.CLOUDFLARE, name: "Cloudflare Workers AI (free tier)" },
 ];
 
@@ -145,7 +146,8 @@ export function AddModelModal({ isOpen, onClose, editingModelId }: AddModelModal
       return;
     }
 
-    if (!apiKey && !editingModelId) {
+    // Ollama runs on this machine and needs no key.
+    if (!apiKey && !editingModelId && provider !== Provider.OLLAMA) {
       showErrorToast("Please enter an API Key.")
       return;
     }
@@ -241,7 +243,7 @@ export function AddModelModal({ isOpen, onClose, editingModelId }: AddModelModal
               <div className="space-y-2">
                 <label className="text-sm font-medium text-slate-700 dark:text-gray-300">Model ID</label>
                 <Input
-                  placeholder={provider === Provider.CLOUDFLARE ? "e.g. @cf/meta/llama-3.1-8b-instruct" : "e.g. gpt-4o, gemini-1.5-pro, deepseek-coder"}
+                  placeholder={provider === Provider.CLOUDFLARE ? "e.g. @cf/meta/llama-3.1-8b-instruct" : provider === Provider.OLLAMA ? "e.g. qwen2.5:1.5b" : "e.g. gpt-4o, gemini-1.5-pro, deepseek-coder"}
                   value={modelId}
                   onChange={(e) => setModelId(e.target.value)}
                   className="bg-slate-50 dark:bg-[#1e1e1e] border-slate-200 dark:border-gray-700 text-slate-850 dark:text-gray-200 focus-visible:ring-slate-300 dark:focus-visible:ring-gray-600"
@@ -266,7 +268,7 @@ export function AddModelModal({ isOpen, onClose, editingModelId }: AddModelModal
                 </label>
                 <Input
                   type="password"
-                  placeholder={editingModelId ? "••••••••••••" : provider === Provider.CLOUDFLARE ? "ACCOUNT_ID:API_TOKEN" : "Enter your API key"}
+                  placeholder={editingModelId ? "••••••••••••" : provider === Provider.CLOUDFLARE ? "ACCOUNT_ID:API_TOKEN" : provider === Provider.OLLAMA ? "Not needed for Ollama" : "Enter your API key"}
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
                   className="bg-slate-50 dark:bg-[#1e1e1e] border-slate-200 dark:border-gray-700 text-slate-850 dark:text-gray-200 focus-visible:ring-slate-300 dark:focus-visible:ring-gray-600"
