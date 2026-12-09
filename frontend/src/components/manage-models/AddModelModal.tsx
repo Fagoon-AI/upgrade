@@ -28,7 +28,7 @@ const PROVIDERS = [
   { id: Provider.ANTHROPIC, name: "Anthropic" },
   { id: Provider.PERPLEXITY, name: "Perplexity" },
   { id: Provider.LOCALHOST, name: "Localhost" },
-  { id: Provider.OLLAMA, name: "Ollama (local, no API key)" },
+  { id: Provider.OLLAMA, name: "Local model / Ollama (no API key)" },
   { id: Provider.CLOUDFLARE, name: "Cloudflare Workers AI (free tier)" },
 ];
 
@@ -146,7 +146,7 @@ export function AddModelModal({ isOpen, onClose, editingModelId }: AddModelModal
       return;
     }
 
-    // Ollama runs on this machine and needs no key.
+    // Local models (built-in or Ollama) run on this machine and need no key.
     if (!apiKey && !editingModelId && provider !== Provider.OLLAMA) {
       showErrorToast("Please enter an API Key.")
       return;
@@ -268,7 +268,7 @@ export function AddModelModal({ isOpen, onClose, editingModelId }: AddModelModal
                 </label>
                 <Input
                   type="password"
-                  placeholder={editingModelId ? "••••••••••••" : provider === Provider.CLOUDFLARE ? "ACCOUNT_ID:API_TOKEN" : provider === Provider.OLLAMA ? "Not needed for Ollama" : "Enter your API key"}
+                  placeholder={editingModelId ? "••••••••••••" : provider === Provider.CLOUDFLARE ? "ACCOUNT_ID:API_TOKEN" : provider === Provider.OLLAMA ? "Not needed for local models" : "Enter your API key"}
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
                   className="bg-slate-50 dark:bg-[#1e1e1e] border-slate-200 dark:border-gray-700 text-slate-850 dark:text-gray-200 focus-visible:ring-slate-300 dark:focus-visible:ring-gray-600"

@@ -10,7 +10,7 @@ It contains:
 | Backend | The FastAPI app, on Python 3.12 (embeddable build) with all dependencies |
 | Frontend | The Next.js app as a standalone Node.js server |
 | Database | Postgres 16 with pgvector, from the [`pgserver`](https://pypi.org/project/pgserver/) wheel |
-| Local AI | [Ollama](https://ollama.com) (CPU, plus Vulkan for many GPUs) with **Qwen2.5 1.5B Instruct** (Q4_K_M, ~1 GB) for chat and **nomic-embed-text** (~140 MB) for the knowledge base, preinstalled |
+| Local AI | [llama.cpp](https://github.com/ggml-org/llama.cpp), run inside the backend on the CPU (it picks the fastest build for your processor; no separate model server), with **Qwen2.5 1.5B Instruct** (Q4_K_M, ~1 GB) for chat and **nomic-embed-text** (~140 MB) for the knowledge base, preinstalled |
 
 Download size is about 1.5 GB; it uses about 4 GB on disk once installed.
 
@@ -47,30 +47,31 @@ survives updates. Uninstalling asks whether to delete it.
 
 ### Ports
 
-Upgrade uses ports 3000 (web), 8000 (API), 11435 (Ollama) and 54329 (Postgres) on
+Upgrade uses ports 3000 (web), 8000 (API) and 54329 (Postgres) on
 `127.0.0.1`. If another program uses one of them (for example a running `fagoon up`),
 Upgrade tells you which one and doesn't start.
 
 ### Troubleshooting
 
 Logs are in `%LOCALAPPDATA%\Upgrade\logs` (tray icon → **Show logs**):
-`launcher.log` first, then `backend.log`, `frontend.log`, `ollama.log`,
-`postgres.log`, `migrations.log`.
+`launcher.log` first, then `backend.log` (which also has the AI model's messages),
+`frontend.log`, `postgres.log`, `migrations.log`.
 
 ## Build the installer
 
 The installer is built on **Linux** (no Windows machine needed):
 
 ```bash
-sudo apt-get install -y nsis zstd unzip curl
+sudo apt-get install -y nsis unzip curl git cmake ninja-build g++ g++-mingw-w64-x86-64-posix
 ```
 
 ```bash
 desktop/build/build.sh windows
 ```
 
-It needs [uv](https://docs.astral.sh/uv/) and Node.js/npm, downloads Python, Node,
-Ollama and the model once into `~/.cache/upgrade-desktop`, and writes
+It needs [uv](https://docs.astral.sh/uv/) and Node.js/npm. It downloads Python, Node and
+the models once into `~/.cache/upgrade-desktop`, builds llama.cpp for Windows there with
+MinGW-w64 (`build/build_llama_cpp.sh`, a few minutes the first time), and writes
 `dist/Upgrade-Setup-<version>.exe`. The
 [Desktop app workflow](../.github/workflows/desktop-windows.yml) does the same on
 GitHub Actions and attaches the installer to a release when you push a `v*` tag.
@@ -81,9 +82,11 @@ launcher is tested without Windows.
 
 Files:
 
-- `launcher/upgrade_desktop.py`: starts Postgres, Ollama, migrations, backend and
+- `launcher/upgrade_desktop.py`: starts Postgres, migrations, backend and
   frontend, registers the bundled model, opens the browser, and stops everything on quit.
 - `build/build.sh`: assembles the app folder and the installer.
+- `build/build_llama_cpp.sh`: builds the `llama_cpp` package (llama-cpp-python bindings
+  and llama.cpp libraries) that runs the bundled models; see `src/llms/local_engine.py`.
 - `build/installer.nsi`: the NSIS installer script.
 - `build/check_windows_dlls.py`: fails the build if a Windows binary imports a DLL that
   isn't shipped and isn't part of Windows.

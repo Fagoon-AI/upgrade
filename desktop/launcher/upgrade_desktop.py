@@ -3,10 +3,10 @@
 Starts everything Upgrade needs on this computer, with no Docker:
 
   1. Postgres 16 + pgvector (bundled by the ``pgserver`` wheel), on 127.0.0.1:54329
-  2. Ollama with the bundled model, on 127.0.0.1:11435
-  3. Database migrations and the default admin user
-  4. The FastAPI backend on 127.0.0.1:8000
-  5. The Next.js frontend on 127.0.0.1:3000
+  2. Database migrations and the default admin user
+  3. The FastAPI backend on 127.0.0.1:8000, which runs the bundled AI models
+     itself with llama.cpp (no Ollama or other model server)
+  4. The Next.js frontend on 127.0.0.1:3000
 
 then opens http://localhost:3000 in the browser and sits in the system tray
 until the user chooses Quit, which stops everything again.
@@ -17,8 +17,7 @@ Install layout (UPGRADE_ROOT, the folder above this file):
   app/       backend source (src/, alembic/, alembic.ini, scripts/)
   frontend/  Next.js standalone build (server.js, .next/, public/)
   node/      Node.js runtime
-  ollama/    Ollama runtime
-  models/    Ollama model store with the bundled model
+  models/    bundled GGUF models and their models.json manifest
   launcher/  this file
 
 User data lives outside the install folder so updates and uninstalls keep it:
@@ -51,7 +50,6 @@ else:
 LOGS = DATA / "logs"
 
 PG_PORT = 54329
-OLLAMA_PORTS = range(11435, 11455)  # first free one is used; only Upgrade talks to it
 BACKEND_PORT = 8000
 FRONTEND_PORT = 3000
 APP_URL = f"http://localhost:{FRONTEND_PORT}"
@@ -224,7 +222,6 @@ class Launcher:
         self.ready = threading.Event()
         self.failed: str | None = None
         self._stopping = False
-        self.ollama_port = OLLAMA_PORTS[0]
 
     # -- process plumbing ---------------------------------------------------
     def env(self) -> dict:
@@ -235,8 +232,9 @@ class Launcher:
             "LITE_MODE": "true",
             "WEB_CONCURRENCY": "1",
             "DATABASE_URL": cfg["DATABASE_URL"],
-            "OLLAMA_HOST": f"127.0.0.1:{self.ollama_port}",
-            "OLLAMA_BASE_URL": f"http://127.0.0.1:{self.ollama_port}",
+            # The bundled models run inside the backend (src/llms/local_engine.py);
+            # model configs keep the "ollama" provider type.
+            "LOCAL_MODELS_DIR": str(ROOT / "models"),
             "FALLBACK_MODEL_PROVIDER": "ollama",
             "FALLBACK_MODEL_NAME": BUNDLED_MODEL,
             "OLLAMA_EMBEDDING_MODEL": EMBEDDING_MODEL,
@@ -399,22 +397,6 @@ class Launcher:
         asyncio.run(prepare())
         log("database is ready")
 
-    def start_ollama(self) -> None:
-        self.status = "Starting the local AI model…"
-        exe = ROOT / "ollama" / (("ollama" + EXE) if IS_WINDOWS else "bin/ollama")
-        free = [p for p in OLLAMA_PORTS if not port_in_use(p)]
-        if not free:
-            raise StartupError(f"No free port for the local AI model (tried {OLLAMA_PORTS.start}-{OLLAMA_PORTS.stop - 1}).")
-        self.ollama_port = free[0]
-        if self.ollama_port != OLLAMA_PORTS[0]:
-            log(f"port {OLLAMA_PORTS[0]} is taken by another program; Ollama uses {self.ollama_port}")
-        env = self.env()
-        env["OLLAMA_MODELS"] = str(ROOT / "models")
-        env["OLLAMA_KEEP_ALIVE"] = "30m"
-        proc = self.spawn("ollama", [str(exe), "serve"], cwd=ROOT / "ollama", env=env)
-        wait_for(lambda: http_ok(f"http://127.0.0.1:{self.ollama_port}/api/version"), "Ollama", 60, proc,
-                 LOGS / "ollama.log")
-
     def migrate(self) -> None:
         self.status = "Preparing the database…"
         app = ROOT / "app"
@@ -447,13 +429,12 @@ class Launcher:
                 return json.loads(r.read() or b"null")
 
         try:
-            tags = call("GET", f"http://127.0.0.1:{self.ollama_port}/api/tags") or {}
-            names = [m.get("name") for m in tags.get("models", [])]
-            log(f"models available in Ollama: {names}")
+            names = list(json.loads((ROOT / "models" / "models.json").read_text(encoding="utf-8")))
+            log(f"bundled models: {names}")
             if BUNDLED_MODEL not in names:
                 log(f"WARNING: the bundled model {BUNDLED_MODEL} is not in {ROOT / 'models'}")
         except Exception as e:
-            log(f"could not list Ollama models: {e}")
+            log(f"could not read {ROOT / 'models' / 'models.json'}: {e}")
 
         try:
             login = call("POST", f"{api}/auth/login",
@@ -497,7 +478,6 @@ class Launcher:
             self.stop_leftovers()
             self.check_ports()
             self.start_postgres()
-            self.start_ollama()
             self.migrate()
             self.start_backend()
             self.register_bundled_model()

@@ -5,8 +5,9 @@
 #   desktop/build/build.sh linux     -> dist/upgrade-linux/                (same layout, for testing)
 #   STAGE_ONLY=1 desktop/build/build.sh windows   -> only dist/upgrade-windows/, no installer
 #
-# Requirements on the build machine (Linux): uv, npm, curl, unzip, zstd, and
-# for the Windows installer nsis (makensis). Run from anywhere inside the repo.
+# Requirements on the build machine (Linux): uv, npm, curl, unzip, git, cmake,
+# ninja, a C/C++ compiler, and for Windows also g++-mingw-w64-x86-64-posix and
+# nsis (makensis). Run from anywhere inside the repo.
 #
 # Everything downloaded is cached in $CACHE (default: ~/.cache/upgrade-desktop).
 set -euo pipefail
@@ -19,7 +20,6 @@ STAGE="$OUT/upgrade-$TARGET"
 
 PY_VERSION="3.12.10"
 NODE_VERSION="22.12.0"
-OLLAMA_VERSION="${OLLAMA_VERSION:-v0.40.21}"
 MSVC_VERSION="14.51.36231"
 MSVC_WHEEL="msvc_runtime-$MSVC_VERSION-cp312-cp312-win_amd64.whl"
 MODEL_NAME="qwen2.5:1.5b"
@@ -41,34 +41,24 @@ fetch() { # url file
 
 mkdir -p "$CACHE" "$OUT"
 rm -rf "$STAGE"
-mkdir -p "$STAGE"/{app,frontend,node,ollama,models,launcher}
+mkdir -p "$STAGE"/{app,frontend,node,models,launcher}
 
 # --------------------------------------------------------------------------- #
-say "Downloading runtimes and the model (cached in $CACHE)"
+say "Downloading runtimes and the models (cached in $CACHE)"
 fetch "$MODEL_URL" "$MODEL_FILE"
 fetch "$EMBED_URL" "$EMBED_FILE"
-fetch "https://github.com/ollama/ollama/releases/download/$OLLAMA_VERSION/ollama-linux-amd64.tar.zst" "ollama-linux-amd64-$OLLAMA_VERSION.tar.zst"
 if [ "$TARGET" = windows ]; then
-  fetch "https://github.com/ollama/ollama/releases/download/$OLLAMA_VERSION/ollama-windows-amd64.zip" "ollama-windows-amd64-$OLLAMA_VERSION.zip"
   fetch "https://www.python.org/ftp/python/$PY_VERSION/python-$PY_VERSION-embed-amd64.zip" "python-$PY_VERSION-embed-amd64.zip"
   fetch "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-win-x64.zip" "node-v$NODE_VERSION-win-x64.zip"
 else
   fetch "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.xz" "node-v$NODE_VERSION-linux-x64.tar.xz"
 fi
 
-# Linux Ollama is always needed: it builds the model store at build time.
-BUILD_OLLAMA="$CACHE/ollama-linux-$OLLAMA_VERSION"
-if [ ! -x "$BUILD_OLLAMA/bin/ollama" ]; then
-  mkdir -p "$BUILD_OLLAMA"
-  tar --zstd -xf "$CACHE/ollama-linux-amd64-$OLLAMA_VERSION.tar.zst" -C "$BUILD_OLLAMA" \
-    --exclude='*cuda*' --exclude='*rocm*' --exclude='*mlx*'
-fi
-
 # --------------------------------------------------------------------------- #
 say "Python runtime and backend dependencies"
 REQ_IN="$STAGE/requirements.in"
 sed -n '/^dependencies = \[/,/^\]/p' "$REPO/pyproject.toml" | grep -oE '"[^"]+"' | tr -d '"' > "$REQ_IN"
-printf 'pgserver==0.1.4\npystray>=0.19\n' >> "$REQ_IN"
+printf 'pgserver==0.1.4\npystray>=0.19\ndiskcache>=5.6\n' >> "$REQ_IN"
 
 if [ "$TARGET" = windows ]; then
   PLATFORM=x86_64-pc-windows-msvc
@@ -128,20 +118,17 @@ rm -f "$STAGE/frontend/public/Upgrade.mp4"          # README video, not used by 
 rm -rf "$STAGE/frontend/node_modules/next/node_modules/@img"  # sharp is unused (images.unoptimized)
 
 # --------------------------------------------------------------------------- #
-say "Node.js and Ollama runtimes"
+say "Node.js runtime"
 if [ "$TARGET" = windows ]; then
   unzip -q -j "$CACHE/node-v$NODE_VERSION-win-x64.zip" "node-v$NODE_VERSION-win-x64/node.exe" -d "$STAGE/node"
-  # CPU and Vulkan only: the NVIDIA CUDA libraries add ~2 GB.
-  unzip -q "$CACHE/ollama-windows-amd64-$OLLAMA_VERSION.zip" -d "$STAGE/ollama" -x 'lib/ollama/cuda_*' 'lib/ollama/rocm*'
 else
   mkdir -p "$STAGE/node/bin"
   tar -xJf "$CACHE/node-v$NODE_VERSION-linux-x64.tar.xz" -C "$STAGE/node/bin" --strip-components=2 "node-v$NODE_VERSION-linux-x64/bin/node"
-  cp -a "$BUILD_OLLAMA/." "$STAGE/ollama/"
 fi
 
 if [ "$TARGET" = windows ]; then
-  # Visual C++ runtime, app-local: pymupdf, onnxruntime, spaCy, numba and Ollama's
-  # Vulkan backend need msvcp140*.dll, which not every PC has installed. Python
+  # Visual C++ runtime, app-local: pymupdf, onnxruntime, spaCy and numba need
+  # msvcp140*.dll, which not every PC has installed. Python
   # looks for an extension module's DLLs next to python.exe.
   if [ ! -s "$CACHE/$MSVC_WHEEL" ]; then
     fetch "$(curl -fs "https://pypi.org/pypi/msvc-runtime/$MSVC_VERSION/json" \
@@ -150,24 +137,25 @@ if [ "$TARGET" = windows ]; then
   rm -rf "$OUT/msvc" && mkdir -p "$OUT/msvc"
   unzip -q -j "$CACHE/$MSVC_WHEEL" "msvc_runtime-$MSVC_VERSION.data/data/Scripts/*.dll" -d "$OUT/msvc"
   cp --update=none "$OUT"/msvc/*.dll "$STAGE/python/"
-  cp --update=none "$OUT"/msvc/msvcp140*.dll "$OUT"/msvc/vcruntime140*.dll "$OUT"/msvc/concrt140.dll "$STAGE/ollama/lib/ollama/vulkan/"
   rm -rf "$OUT/msvc"
 fi
 
 # --------------------------------------------------------------------------- #
-say "Bundled models ($MODEL_NAME, $EMBED_NAME)"
-PORT=11499
-OLLAMA_MODELS="$STAGE/models" OLLAMA_HOST="127.0.0.1:$PORT" "$BUILD_OLLAMA/bin/ollama" serve >"$OUT/ollama-build.log" 2>&1 &
-OPID=$!
-trap 'kill $OPID 2>/dev/null || true' EXIT
-for _ in $(seq 1 30); do curl -sf "127.0.0.1:$PORT/api/version" >/dev/null && break; sleep 1; done
-printf 'FROM %s\n' "$CACHE/$MODEL_FILE" > "$OUT/Modelfile"
-OLLAMA_HOST="127.0.0.1:$PORT" "$BUILD_OLLAMA/bin/ollama" create "$MODEL_NAME" -f "$OUT/Modelfile" >/dev/null
-printf 'FROM %s\n' "$CACHE/$EMBED_FILE" > "$OUT/Modelfile"
-OLLAMA_HOST="127.0.0.1:$PORT" "$BUILD_OLLAMA/bin/ollama" create "$EMBED_NAME" -f "$OUT/Modelfile" >/dev/null
-kill $OPID; wait $OPID 2>/dev/null || true
-trap - EXIT
-rm -f "$OUT/Modelfile"
+say "Local AI: llama.cpp and the bundled models ($MODEL_NAME, $EMBED_NAME)"
+# The backend runs the models itself (src/llms/local_engine.py); no Ollama.
+LLAMA_PKG="$CACHE/llama_cpp-$TARGET"
+if [ ! -d "$LLAMA_PKG/llama_cpp/lib" ]; then
+  WORK="$CACHE/llama-cpp-build" "$REPO/desktop/build/build_llama_cpp.sh" "$TARGET" "$LLAMA_PKG"
+fi
+rm -rf "${SITE:?}/llama_cpp"
+cp -a "$LLAMA_PKG/llama_cpp" "$SITE/"
+cp "$CACHE/$MODEL_FILE" "$CACHE/$EMBED_FILE" "$STAGE/models/"
+cat > "$STAGE/models/models.json" <<JSON
+{
+  "$MODEL_NAME": {"file": "$MODEL_FILE", "n_ctx": 8192},
+  "$EMBED_NAME": {"file": "$EMBED_FILE", "embedding": true}
+}
+JSON
 
 # --------------------------------------------------------------------------- #
 say "Launcher"
