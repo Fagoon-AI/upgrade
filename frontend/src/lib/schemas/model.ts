@@ -8,6 +8,7 @@ export enum Provider {
     ANTHROPIC = "anthropic",
     PERPLEXITY = "perplexity",
     LOCALHOST = "localhost",
+    OLLAMA = "ollama",
     CLOUDFLARE = "cloudflare"
 }
 

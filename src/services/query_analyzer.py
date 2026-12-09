@@ -194,7 +194,11 @@ async def analyze_and_select_tools(
         if not isinstance(parsed, list):
             raise ValueError("Expected a JSON array from tool selection LLM.")
 
-        valid_tools = [tool for tool in parsed if tool in ToolType._value2member_map_]
+        # Small models sometimes nest the list, e.g. [["general"]].
+        flat = [t for item in parsed for t in (item if isinstance(item, list) else [item])]
+        valid_tools = [
+            tool for tool in flat if isinstance(tool, str) and tool in ToolType._value2member_map_
+        ]
 
         if not valid_tools:
             logger.warning("No valid tools selected, defaulting to RAG.")

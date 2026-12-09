@@ -6,6 +6,17 @@ from src.services.llm import LLMService
 from src.services.map_model_provider import get_model_provider
 
 
+def _chunk_text(chunk: Any) -> Optional[str]:
+    """Text of one streamed chunk: OpenAI-style chunks carry it in
+    choices[0].delta.content, while some providers (e.g. Ollama) stream plain strings."""
+    if isinstance(chunk, str):
+        return chunk
+    choices = getattr(chunk, "choices", None)
+    if not choices:
+        return None
+    return choices[0].delta.content
+
+
 # async def generate_general_response(
 #     messages: List[Dict[str, Any]], model_name: str, max_tokens: int = 1000):
 #
@@ -43,10 +54,8 @@ async def generate_general_response(
     )
 
     async for chunk in response_stream:
-        if not chunk.choices:
-            continue
-        content = chunk.choices[0].delta.content
-        if content is not None:
+        content = _chunk_text(chunk)
+        if content:
             yield content
 
 
@@ -114,10 +123,8 @@ async def generate_general_chat_response(
     )
 
     async for chunk in response_stream:
-        if not chunk.choices:
-            continue
-        content = chunk.choices[0].delta.content
-        if content is not None:
+        content = _chunk_text(chunk)
+        if content:
             yield content
 
 async def acreate_title_from_history(conversations: List[Dict[str, Any]]):

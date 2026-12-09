@@ -3,8 +3,11 @@ from loguru import logger
 from typing import Any, Dict, List, Optional, Union, AsyncGenerator
 from ollama import AsyncClient
 
+from src.llms import local_engine
 from src.llms.base import BaseLLM
 from src.schemas.llm import BaseLLMConfig
+
+EMBEDDING_DIM = 1536  # vector size of the knowledge base (pgvector column)
 
 class OllamaLLM(BaseLLM):
     def __init__(self, config: BaseLLMConfig):
@@ -27,6 +30,13 @@ class OllamaLLM(BaseLLM):
         **kwargs,
     ):
         """Generate response using local Ollama model."""
+        if local_engine.serves(self.config.model):
+            # Built-in model (desktop app): runs in this process, no Ollama server.
+            opts = {"temperature": self.config.temperature, "top_p": self.config.top_p, "max_tokens": self.config.max_tokens}
+            if is_stream:
+                return local_engine.chat_stream(self.config.model, messages, **opts)
+            return await local_engine.chat(self.config.model, messages, **opts)
+
         params = {
             "model": self.config.model,
             "messages": messages,
@@ -59,6 +69,25 @@ class OllamaLLM(BaseLLM):
         except Exception as e:
             logger.error(f"Ollama generation failed: {e}")
             raise e
+
+    async def get_embeddings(self, text: str) -> List[float]:
+        """Embed text with a local Ollama embedding model (e.g. nomic-embed-text).
+
+        The knowledge base stores 1536-dimension vectors, so smaller embeddings are
+        zero-padded. Padding leaves cosine and L2 distances between vectors of the
+        same model unchanged.
+        """
+        if local_engine.serves(self.config.model):
+            vector = await local_engine.embed(self.config.model, text)
+        else:
+            response = await self.client.embed(model=self.config.model, input=text)
+            vector = list(response["embeddings"][0])
+        if len(vector) > EMBEDDING_DIM:
+            raise ValueError(
+                f"Ollama model {self.config.model} returns {len(vector)}-dimension embeddings; "
+                f"the knowledge base supports at most {EMBEDDING_DIM}."
+            )
+        return vector + [0.0] * (EMBEDDING_DIM - len(vector))
 
     async def _generate_stream(self, params: Dict[str, Any]) -> AsyncGenerator[str, None]:
         """Streams string tokens from Ollama chat completions."""
