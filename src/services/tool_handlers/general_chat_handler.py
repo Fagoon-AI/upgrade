@@ -29,8 +29,13 @@ class GeneralChatHandler(BaseToolHandler):
                         if c.api_key or (c.provider or "").lower() in ("ollama", "localhost")
                     ]
                     if valid_configs:
-                        # Grab the first custom configured provider
-                        chosen_config = valid_configs[0]
+                        # The model picked in the chat box (its model_id or name), else the first one
+                        selected = (self.context.request.selected_model or "").strip().lower()
+                        chosen_config = next(
+                            (c for c in valid_configs
+                             if selected and selected in ((c.model_id or "").lower(), (c.name or "").lower())),
+                            valid_configs[0],
+                        )
                         provider = chosen_config.provider.lower()
                         model = chosen_config.model_id
                         

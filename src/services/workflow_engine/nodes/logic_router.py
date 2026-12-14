@@ -14,6 +14,7 @@ from src.services.workflow_engine.nodes.base import BaseNode, NodeExecutionError
 from src.services.workflow_engine.context import ExecutionContext
 from src.models.sql.workflow.connection import Connection
 from src.core.encryption import crypto
+from src.llms import local_engine
 
 
 # ============================================================
@@ -220,8 +221,11 @@ class RouterNode(BaseNode):
                     "name": "model",
                     "label": "AI Model",
                     "type": "select",
-                    "options": ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-2.0-flash-lite"],
-                    "default": "gemini-2.0-flash"
+                    "options": [
+                        {"label": f"{m['label']} - on this computer", "value": m["model_id"]}
+                        for m in local_engine.chat_models()
+                    ] + ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-2.0-flash-lite"],
+                    "default": (local_engine.chat_models() or [{"model_id": "gemini-2.0-flash"}])[0]["model_id"]
                 }
             ],
             "outputs": ["selected_branch", "reasoning", "method", "confidence"]
@@ -248,7 +252,7 @@ class RouterNode(BaseNode):
         branches = input_data.get("branches", ["default"])
         default_branch = input_data.get("default_branch", "other")
         ai_only = input_data.get("ai_only", False)
-        model = input_data.get("model", "gemini-2.0-flash")
+        model = input_data.get("model") or (local_engine.chat_models() or [{"model_id": "gemini-2.0-flash"}])[0]["model_id"]
 
         # Ensure branches is a list
         if isinstance(branches, str):
@@ -268,8 +272,8 @@ class RouterNode(BaseNode):
         # 2. Build rule-based router
         rule_router = self._build_rule_router(input_data.get("branch_rules"))
 
-        # 3. Try AI routing first (if connection provided)
-        if connection_id:
+        # 3. Try AI routing first (if a connection is provided, or with a local model)
+        if connection_id or local_engine.serves(model):
             try:
                 result = await self._route_with_ai(
                     db=db,
@@ -358,6 +362,9 @@ class RouterNode(BaseNode):
         Returns:
             Tuple of (branch, reasoning, confidence) or None if failed
         """
+        if local_engine.serves(model):
+            return await self._route_with_local_model(prompt, routing_instruction, branches, model)
+
         # Import here to handle missing dependency gracefully
         try:
             from google import genai
@@ -455,4 +462,42 @@ IMPORTANT: Respond with ONLY the branch name, nothing else. No explanation, no p
                 await asyncio.sleep(self.config.retry_delay * attempt)
 
         logger.error(f"AI routing failed after {self.config.max_retries} attempts: {last_error}")
+        return None
+
+    async def _route_with_local_model(
+            self,
+            prompt: str,
+            routing_instruction: str,
+            branches: list[str],
+            model: str
+    ) -> tuple[str, str, float] | None:
+        """Routes with a built-in local model; its answer is constrained to one of the branches."""
+        messages = [
+            {"role": "system", "content": (
+                "You are a routing classifier. Select exactly ONE branch from this list: "
+                f"[{', '.join(branches)}]\n\n"
+                f"{routing_instruction or 'Classify the user intent based on the content.'}\n\n"
+                'Answer with JSON: {"branch": "<one branch from the list>"}'
+            )},
+            {"role": "user", "content": f"Input to classify:\n{prompt}"},
+        ]
+        schema = {
+            "type": "object",
+            "properties": {"branch": {"type": "string", "enum": list(branches)}},
+            "required": ["branch"],
+        }
+        try:
+            # Generous timeout: the first use loads the model from disk.
+            text = await asyncio.wait_for(
+                local_engine.chat(model, messages, temperature=0.1, max_tokens=50,
+                                  response_format={"type": "json_object", "schema": schema}),
+                timeout=max(self.config.ai_timeout, 180),
+            )
+            selected = json.loads(text).get("branch")
+        except Exception as e:  # noqa: BLE001 - the caller falls back to the rules
+            logger.warning(f"Local AI routing failed: {e}")
+            return None
+        if selected in branches:
+            return selected, f"AI classified as: {selected}", 0.9
+        logger.warning(f"Local model returned '{text}' which doesn't match branches: {branches}")
         return None

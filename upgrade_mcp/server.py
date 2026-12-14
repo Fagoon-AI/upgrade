@@ -218,7 +218,7 @@ async def chat(message: str, conversation_id: str | None = None, web_search: boo
     """Send a message to Upgrade's general chat and return its reply.
 
     Upgrade answers with the model configured for chat (on the desktop app, the
-    local Qwen2.5 model works offline). Pass the returned conversation_id to
+    built-in local models work offline). Pass the returned conversation_id to
     continue the same conversation; leave it out to start a new one.
     web_search lets Upgrade search the internet, if it is configured for that.
     """

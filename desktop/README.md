@@ -10,9 +10,9 @@ It contains:
 | Backend | The FastAPI app, on Python 3.12 (embeddable build) with all dependencies |
 | Frontend | The Next.js app as a standalone Node.js server |
 | Database | Postgres 16 with pgvector, from the [`pgserver`](https://pypi.org/project/pgserver/) wheel |
-| Local AI | [llama.cpp](https://github.com/ggml-org/llama.cpp), run inside the backend on the CPU (it picks the fastest build for your processor; no separate model server), with **Qwen2.5 1.5B Instruct** (Q4_K_M, ~1 GB) for chat and **nomic-embed-text** (~140 MB) for the knowledge base, preinstalled |
+| Local AI | [llama.cpp](https://github.com/ggml-org/llama.cpp), run inside the backend on the CPU (it picks the fastest build for your processor; no separate model server), with two chat models, **Qwen2.5 1.5B Instruct** (Q4_K_M, ~1 GB; the default) and **Qwen3 0.6B** (Q4_K_M, ~400 MB; about twice as fast, a little less accurate), and **nomic-embed-text** (~140 MB) for the knowledge base, preinstalled |
 
-Download size is about 1.5 GB; it uses about 4 GB on disk once installed.
+Download size is about 2.1 GB; it uses about 3.5 GB on disk once installed, plus your data.
 
 ## Install and use
 
@@ -26,9 +26,25 @@ Download size is about 1.5 GB; it uses about 4 GB on disk once installed.
    system tray has **Open Upgrade**, **Connect to Claude Desktop**, **Show logs** and
    **Quit Upgrade**.
 4. Sign in with `admin@fagoon.ai` / `adminpassword123`.
-   The bundled model is already set up under **Manage Models** as
-   "Qwen2.5 1.5B (local)", so chat works straight away. You can add cloud models
+   The bundled models are already listed under **Manage Models** for every account, as
+   "Qwen2.5 1.5B (local)" and "Qwen3 0.6B (local, fastest)", so chat works straight
+   away: pick one in the model menu of the chat box. You can add cloud models
    (OpenAI, Gemini, Groq, Anthropic, Cloudflare Workers AI) there too.
+
+### Local models in agents and workflows
+
+- **Agents:** on an agent's **Model** tab, choose a model under "On this computer".
+  New agents start on the first local model. No API key is needed.
+- **Workflows:** the **AI Agent** and **Router** steps list the local models first
+  ("… - on this computer") and use the first one by default; they don't need a Google
+  connection then. Local models can't call tools, so an AI Agent step answers without
+  them.
+
+Both models are loaded when Upgrade starts, so even the first answer doesn't wait for
+the disk. They run on the processor, one thread per core (set `UPGRADE_LLM_THREADS`
+to change that). Without a cloud model, chat answers straight away instead of first
+asking the model which tool to use; turn on **Web search** in the chat box to search
+the web.
 
 ### Use Upgrade from Claude (MCP)
 

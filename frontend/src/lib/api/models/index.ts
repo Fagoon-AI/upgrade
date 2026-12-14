@@ -31,3 +31,19 @@ export const deleteModelById = async (id: string) => {
     return response.data;
 };
 
+
+export interface LocalModel {
+    model_id: string;
+    name: string;
+    provider: string;
+}
+
+/** Models that run inside the desktop app itself (empty on other installs). */
+export const getLocalModels = async (): Promise<LocalModel[]> => {
+    try {
+        const response = await axiosInstance.get("/api/v1/llm-models/local");
+        return Array.isArray(response.data) ? response.data : [];
+    } catch {
+        return [];
+    }
+};

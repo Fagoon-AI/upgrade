@@ -29,6 +29,7 @@ import json
 import os
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -413,9 +414,12 @@ class Launcher:
                  LOGS / "backend.log")
 
     def register_bundled_model(self) -> None:
-        """Make sure the bundled model is listed under Manage Models for the default
-        admin, so chat works without any API key. Checked on every start (adding
-        it only when missing), so a failed earlier attempt fixes itself."""
+        """Make sure the bundled models are listed under Manage Models for the
+        default admin, so chat works without any API key.
+
+        The backend adds the built-in models to an account's models when the
+        account first lists them (and never re-adds one the user deleted); this
+        does that for the admin right away and logs the result."""
         api = f"http://127.0.0.1:{BACKEND_PORT}/api/v1"
         # Talk to our own backend directly, never through a system proxy.
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -440,29 +444,20 @@ class Launcher:
             login = call("POST", f"{api}/auth/login",
                          {"email": "admin@fagoon.ai", "password": "adminpassword123"})
         except Exception as e:
-            # Most likely the admin password was changed: leave the models alone.
-            log(f"not checking the bundled model's registration (admin login: {e})")
+            # Most likely the admin password was changed: the admin gets the models
+            # when they open the app.
+            log(f"not checking the bundled models' registration (admin login: {e})")
             return
         token = (login or {}).get("token")
         if not token:
-            log(f"not checking the bundled model's registration (admin login answered {login})")
+            log(f"not checking the bundled models' registration (admin login answered {login})")
             return
         try:
             existing = call("GET", f"{api}/llm-models", token=token) or []
-            if any(m.get("provider") == "ollama" and m.get("model_id") == BUNDLED_MODEL for m in existing):
-                log(f"the bundled model {BUNDLED_MODEL} is registered")
-                return
-            call("POST", f"{api}/llm-models", {
-                "name": "Qwen2.5 1.5B (local)",
-                "provider": "ollama",
-                "model_id": BUNDLED_MODEL,
-                "features": ["chat", "agents", "workflow", "vibe_coder"],
-            }, token=token)
-            log(f"registered the bundled model {BUNDLED_MODEL}")
-        except urllib.error.HTTPError as e:
-            log(f"could not register the bundled model: HTTP {e.code} {e.read()[:500]!r}")
+            local = [m.get("model_id") for m in existing if m.get("provider") == "ollama"]
+            log(f"local models listed for the admin: {local}")
         except Exception as e:
-            log(f"could not register the bundled model: {e}")
+            log(f"could not check the bundled models' registration: {e}")
 
     def start_frontend(self) -> None:
         self.status = "Starting the web interface…"
@@ -510,6 +505,10 @@ class Launcher:
             subprocess.run([pg_bin("pg_ctl"), "-D", str(self.pgdata), "-m", "fast", "-w", "stop"],
                            creationflags=_NO_WINDOW, capture_output=True)
         log("stopped")
+
+
+def _stop_signal(signum, frame) -> None:
+    raise KeyboardInterrupt  # unwinds main() into launcher.stop_all()
 
 
 # --------------------------------------------------------------------------- #
@@ -698,6 +697,8 @@ def main() -> int:
     # those ports gets a clear message from check_ports().
 
     launcher = Launcher()
+    # Being stopped (SIGTERM, e.g. at logout on Linux) shuts everything down like Quit.
+    signal.signal(signal.SIGTERM, _stop_signal)
     worker = threading.Thread(target=launcher.start_all, daemon=True)
     worker.start()
 

@@ -67,12 +67,13 @@ class PostgresServices:
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_llm_model_configs_by_user_id(self, user_id: uuid.UUID) -> List[LLMModelConfig]:
-        stmt = select(LLMModelConfig).where(
-            LLMModelConfig.user_id == user_id,
-            LLMModelConfig.is_deleted == False,
-        )
-        result = await self.session.execute(stmt)
+    async def get_llm_model_configs_by_user_id(
+        self, user_id: uuid.UUID, include_deleted: bool = False
+    ) -> List[LLMModelConfig]:
+        stmt = select(LLMModelConfig).where(LLMModelConfig.user_id == user_id)
+        if not include_deleted:
+            stmt = stmt.where(LLMModelConfig.is_deleted == False)
+        result = await self.session.execute(stmt.order_by(LLMModelConfig.created_at))
         return list(result.scalars().all())
 
     async def update_llm_model_config(

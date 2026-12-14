@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/sidebar"
 import { useForm, FormProvider } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { agentSchema, AgentFormData } from "@/lib/schemas/agent"
 import * as agentApi from "@/lib/api/agent"
 import { showSuccessToast, showErrorToast } from "@/utils/toast"
@@ -32,6 +32,7 @@ import AIModelSettingsForm from "./agent-form-components/ai-model-settings"
 import SystemPromptForm from "./agent-form-components/system-prompt"
 import KnowledgeBaseForm from "./agent-form-components/knowledge-base"
 import { useMe } from "@/lib/store/user"
+import { getLocalModels } from "@/lib/api/models"
 
 const defaultValues: AgentFormData = {
     profile: {
@@ -70,7 +71,10 @@ export function CreateAgentDialog({ children, agentToEdit, isOpen, onClose }: { 
         defaultValues,
     })
 
-    const { handleSubmit, reset, formState: { errors } } = methods
+    const { handleSubmit, reset, getValues, setValue, formState: { errors } } = methods
+
+    // Models that run on this computer (desktop app only; empty elsewhere)
+    const { data: localModels = [] } = useQuery({ queryKey: ["local-models"], queryFn: getLocalModels })
 
     useEffect(() => {
         if (agentToEdit && open) {
@@ -100,6 +104,14 @@ export function CreateAgentDialog({ children, agentToEdit, isOpen, onClose }: { 
             setActiveTab("basic")
         }
     }, [agentToEdit, open, reset])
+
+    // A new agent starts on a model that runs on this computer, when there is one.
+    useEffect(() => {
+        if (open && !agentToEdit && localModels.length > 0
+            && getValues("model_settings.llm_model") === defaultValues.model_settings.llm_model) {
+            setValue("model_settings.llm_model", localModels[0].model_id)
+        }
+    }, [open, agentToEdit, localModels, getValues, setValue])
 
     const createMutation = useMutation({
         mutationFn: (data: AgentFormData) => {

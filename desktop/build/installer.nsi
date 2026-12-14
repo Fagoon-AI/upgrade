@@ -34,7 +34,7 @@ VIAddVersionKey "LegalCopyright" "Apache-2.0"
 !define MUI_ICON "${STAGE}\launcher\upgrade.ico"
 !define MUI_UNICON "${STAGE}\launcher\upgrade.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "This installs Upgrade, a self-hosted AI platform, on this computer.$\r$\n$\r$\nEverything runs locally: the database, the app and a small AI model (Qwen2.5 1.5B), which runs inside Upgrade itself. No Docker or internet connection is needed to use it.$\r$\n$\r$\nIt needs about 4 GB of disk space."
+!define MUI_WELCOMEPAGE_TEXT "This installs Upgrade, a self-hosted AI platform, on this computer.$\r$\n$\r$\nEverything runs locally: the database, the app and two small AI models (Qwen2.5 1.5B and the faster Qwen3 0.6B), which run inside Upgrade itself. No Docker or internet connection is needed to use it.$\r$\n$\r$\nIt needs about 4.5 GB of disk space."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Start Upgrade now"
 !define MUI_FINISHPAGE_RUN_FUNCTION StartApp

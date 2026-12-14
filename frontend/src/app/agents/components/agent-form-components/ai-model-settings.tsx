@@ -2,8 +2,10 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import React, { useEffect, useState } from 'react'
 import { useFormContext, Controller } from 'react-hook-form'
+import { useQuery } from '@tanstack/react-query'
 import { AgentFormData } from '@/lib/schemas/agent'
 import { Slider } from '@/components/ui/slider'
+import { getLocalModels } from '@/lib/api/models'
 
 const PREDEFINED_PROVIDERS = [
     { value: "openAI", label: "OpenAI" },
@@ -20,11 +22,23 @@ const AIModelSettingsForm = () => {
     const temperature = watch('model_settings.temperature')
     const currentModel = watch('model_settings.llm_model')
 
+    // Models that run on this computer (desktop app only; empty elsewhere)
+    const { data: localModels = [] } = useQuery({ queryKey: ['local-models'], queryFn: getLocalModels })
+    const isLocal = (model: string) => localModels.some(m => m.model_id === model)
+
     // Determine initial dropdown selection based on current form value
     const [dropdownSelection, setDropdownSelection] = useState<string>(() => {
         const isPredefined = PREDEFINED_PROVIDERS.some(p => p.value === currentModel)
         return isPredefined ? currentModel : "custom"
     })
+
+    // The local models arrive after the first render: show the agent's one.
+    useEffect(() => {
+        if (isLocal(currentModel) && dropdownSelection !== currentModel) {
+            setDropdownSelection(currentModel)
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [localModels, currentModel])
 
     const handleDropdownChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
         const value = e.target.value
@@ -54,11 +68,25 @@ const AIModelSettingsForm = () => {
                         value={dropdownSelection}
                         onChange={handleDropdownChange}
                     >
-                        {PREDEFINED_PROVIDERS.map(provider => (
-                            <option key={provider.value} value={provider.value}>{provider.label}</option>
-                        ))}
-                        <option value="custom">Custom Provider</option>
+                        {localModels.length > 0 && (
+                            <optgroup label="On this computer (no API key)">
+                                {localModels.map(model => (
+                                    <option key={model.model_id} value={model.model_id}>{model.name}</option>
+                                ))}
+                            </optgroup>
+                        )}
+                        <optgroup label="Cloud providers">
+                            {PREDEFINED_PROVIDERS.map(provider => (
+                                <option key={provider.value} value={provider.value}>{provider.label}</option>
+                            ))}
+                            <option value="custom">Custom Provider</option>
+                        </optgroup>
                     </select>
+                    {isLocal(currentModel) && (
+                        <p className="text-xs text-muted-foreground">
+                            Runs on this computer: no API key or internet needed.
+                        </p>
+                    )}
                 </div>
 
                 {dropdownSelection === "custom" && (
@@ -75,7 +103,7 @@ const AIModelSettingsForm = () => {
                     </div>
                 )}
 
-                <div className="space-y-2">
+                {!isLocal(currentModel) && <div className="space-y-2">
                     <Label htmlFor="api_key">API Key (Optional)</Label>
                     <Input 
                         id="api_key" 
@@ -86,7 +114,7 @@ const AIModelSettingsForm = () => {
                     {errors.model_settings?.api_key && (
                         <p className="text-xs text-red-500 font-medium">{errors.model_settings.api_key.message}</p>
                     )}
-                </div>
+                </div>}
             </div>
             
             <div className="space-y-4">

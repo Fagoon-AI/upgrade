@@ -14,6 +14,7 @@ from src.services.workflow_engine.context import ExecutionContext
 from src.models.sql.workflow.connection import Connection
 from src.core.encryption import crypto
 from src.services.workflow.cost_tracking import CostCalculator
+from src.llms import local_engine
 
 
 # ============================================================
@@ -68,6 +69,15 @@ MODEL_CONFIGS: Dict[str, ModelConfig] = {
         input_limit=100_000
     )
 }
+
+# The desktop app's built-in models (run on this computer, no API key)
+LOCAL_MODEL_CONFIG = ModelConfig(
+    name="local",
+    context_window=8_192,
+    output_limit=2_048,
+    input_limit=5_500,
+    chars_per_token=3.5
+)
 
 
 class TokenCounter:
@@ -177,6 +187,7 @@ class AgentNode(BaseNode):
 
     @classmethod
     def get_manifest(cls) -> Dict[str, Any]:
+        local = local_engine.chat_models()
         return {
             "type": cls.node_type,
             "display_name": "AI Agent",
@@ -188,15 +199,19 @@ class AgentNode(BaseNode):
                     "name": "connection_id",
                     "label": "Google AI Connection",
                     "type": "connection_select",
-                    "required": True,
-                    "provider": "GOOGLE"
+                    # Local models need no connection
+                    "required": not local,
+                    "provider": "GOOGLE",
+                    "description": "Not needed for models that run on this computer" if local else "",
                 },
                 {
                     "name": "model",
                     "label": "Model",
                     "type": "select",
-                    "options": list(MODEL_CONFIGS.keys())[:-1],  # Exclude 'default'
-                    "default": "gemini-2.5-flash"
+                    "options": [
+                        {"label": f"{m['label']} - on this computer", "value": m["model_id"]} for m in local
+                    ] + list(MODEL_CONFIGS.keys())[:-1],  # Exclude 'default'
+                    "default": local[0]["model_id"] if local else "gemini-2.5-flash"
                 },
                 {
                     "name": "system_instruction",
@@ -253,7 +268,9 @@ class AgentNode(BaseNode):
     ) -> Dict[str, Any]:
         """Executes reasoning with token-aware context management and cost tracking."""
         # 1. Configuration Resolution
-        model_name = input_data.get("model", "gemini-2.5-flash")
+        local_models = local_engine.chat_models()
+        model_name = input_data.get("model") or (local_models[0]["model_id"] if local_models else "gemini-2.5-flash")
+        is_local = local_engine.serves(model_name)
         system_instruction = (
                 input_data.get("system_instruction") or
                 input_data.get("messages") or
@@ -274,7 +291,7 @@ class AgentNode(BaseNode):
             )
 
         # 2. Get model configuration
-        model_config = MODEL_CONFIGS.get(model_name, MODEL_CONFIGS["default"])
+        model_config = LOCAL_MODEL_CONFIG if is_local else MODEL_CONFIGS.get(model_name, MODEL_CONFIGS["default"])
         context_manager = ContextManager(model_config)
 
         # 3. Prepare context with token management
@@ -304,7 +321,8 @@ class AgentNode(BaseNode):
 
         try:
             # 5. Call LLM with usage tracking
-            result, usage = await self._call_gemini_with_usage(
+            call = self._call_local_with_usage if is_local else self._call_gemini_with_usage
+            result, usage = await call(
                 db=db,
                 context=context,
                 connection_id=connection_id,
@@ -336,6 +354,52 @@ class AgentNode(BaseNode):
                 node_type=self.node_type,
                 retryable=True
             )
+
+    async def _call_local_with_usage(
+            self,
+            db: AsyncSession,
+            context: ExecutionContext,
+            connection_id: str | None,
+            model: str,
+            system: str,
+            prompt: str,
+            temperature: float,
+            max_output_tokens: int,
+            tools: list[Any],
+            response_format: dict[str, Any] | None
+    ) -> tuple[dict[str, Any], AgentUsage]:
+        """Runs a built-in local model (desktop app): no API key, no cost."""
+        if tools:
+            logger.info("Local models can't call tools; answering without them.")
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+        options: dict[str, Any] = {"temperature": temperature, "max_tokens": max_output_tokens}
+        try:
+            if response_format:
+                # The answer is constrained to JSON (following the schema when llama.cpp
+                # understands it).
+                try:
+                    text, tokens = await local_engine.chat_with_usage(
+                        model, messages, **options,
+                        response_format={"type": "json_object", "schema": response_format})
+                except Exception as e:  # noqa: BLE001 - schema in a dialect llama.cpp can't use
+                    logger.info(f"Local model: answering with plain JSON ({e})")
+                    text, tokens = await local_engine.chat_with_usage(
+                        model, messages, **options, response_format={"type": "json_object"})
+            else:
+                text, tokens = await local_engine.chat_with_usage(model, messages, **options)
+        except Exception as e:
+            raise NodeExecutionError(
+                message=f"Local model {model} failed: {e}",
+                node_type=self.node_type,
+                retryable=False
+            ) from e
+        usage = AgentUsage(
+            input_tokens=tokens["input_tokens"],
+            output_tokens=tokens["output_tokens"],
+            total_tokens=tokens["input_tokens"] + tokens["output_tokens"],
+            cost_usd="0",
+        )
+        return {"text": text, "tool_calls": None, "thought": None}, usage
 
     async def _call_gemini_with_usage(
             self,

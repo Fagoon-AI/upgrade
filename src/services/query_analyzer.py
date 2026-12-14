@@ -89,11 +89,13 @@ async def analyze_and_select_tools(
         history: List[Dict],
         web_search_enabled: bool = False,
         user_id: Optional[str] = None,
+        local_default: str = ToolType.RAG.value,
 ) -> List[str]:
     """
     Uses a hybrid approach to intelligently determine which tools to activate.
     - Rule-based checks are used for simple, general queries to bypass the LLM.
-    - An LLM is used for all other complex queries.
+    - An LLM is used for all other complex queries, unless that LLM would be one
+      of the app's built-in local models: then `local_default` is returned.
     """
     query = get_user_latest_query(history).lower().strip().rstrip('?')
 
@@ -174,6 +176,13 @@ async def analyze_and_select_tools(
             api_key=api_key
         )
     )
+    from src.llms import local_engine
+    config = getattr(llm_service, "config", None)  # after LLMService's fallback for a missing key
+    if config is not None and config.provider == local_engine.PROVIDER and local_engine.serves(config.model):
+        # A small built-in model takes seconds per message to pick a tool and often
+        # picks the wrong one, so answer directly instead.
+        logger.info(f"Tool selection: no cloud model available, using '{local_default}'.")
+        return [local_default]
     try:
         system_prompt, user_query = build_prompt(
             template=SystemPrompt.TOOL_SELECTION,

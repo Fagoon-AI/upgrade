@@ -22,9 +22,13 @@ PY_VERSION="3.12.10"
 NODE_VERSION="22.12.0"
 MSVC_VERSION="14.51.36231"
 MSVC_WHEEL="msvc_runtime-$MSVC_VERSION-cp312-cp312-win_amd64.whl"
+# Chat models. The first is the default; the second is smaller and about twice as fast.
 MODEL_NAME="qwen2.5:1.5b"
 MODEL_URL="https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
 MODEL_FILE="qwen2.5-1.5b-instruct-q4_k_m.gguf"
+FAST_NAME="qwen3:0.6b"
+FAST_URL="https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf"
+FAST_FILE="Qwen3-0.6B-Q4_K_M.gguf"
 # Embedding model for the Knowledge Base (768 dims, zero-padded to 1536 by the backend).
 EMBED_NAME="nomic-embed-text"
 EMBED_URL="https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q8_0.gguf"
@@ -46,6 +50,7 @@ mkdir -p "$STAGE"/{app,frontend,node,models,launcher}
 # --------------------------------------------------------------------------- #
 say "Downloading runtimes and the models (cached in $CACHE)"
 fetch "$MODEL_URL" "$MODEL_FILE"
+fetch "$FAST_URL" "$FAST_FILE"
 fetch "$EMBED_URL" "$EMBED_FILE"
 if [ "$TARGET" = windows ]; then
   fetch "https://www.python.org/ftp/python/$PY_VERSION/python-$PY_VERSION-embed-amd64.zip" "python-$PY_VERSION-embed-amd64.zip"
@@ -141,7 +146,7 @@ if [ "$TARGET" = windows ]; then
 fi
 
 # --------------------------------------------------------------------------- #
-say "Local AI: llama.cpp and the bundled models ($MODEL_NAME, $EMBED_NAME)"
+say "Local AI: llama.cpp and the bundled models ($MODEL_NAME, $FAST_NAME, $EMBED_NAME)"
 # The backend runs the models itself (src/llms/local_engine.py); no Ollama.
 LLAMA_PKG="$CACHE/llama_cpp-$TARGET"
 if [ ! -d "$LLAMA_PKG/llama_cpp/lib" ]; then
@@ -149,10 +154,16 @@ if [ ! -d "$LLAMA_PKG/llama_cpp/lib" ]; then
 fi
 rm -rf "${SITE:?}/llama_cpp"
 cp -a "$LLAMA_PKG/llama_cpp" "$SITE/"
-cp "$CACHE/$MODEL_FILE" "$CACHE/$EMBED_FILE" "$STAGE/models/"
+cp "$CACHE/$MODEL_FILE" "$CACHE/$FAST_FILE" "$CACHE/$EMBED_FILE" "$STAGE/models/"
+# Keys are documented in src/llms/local_engine.py. Qwen3 answers without its
+# "thinking" step (much faster) and keeps its large context cache at 8 bits.
 cat > "$STAGE/models/models.json" <<JSON
 {
-  "$MODEL_NAME": {"file": "$MODEL_FILE", "n_ctx": 8192},
+  "$MODEL_NAME": {"file": "$MODEL_FILE", "label": "Qwen2.5 1.5B (local)",
+                   "n_ctx": 8192, "preload": true},
+  "$FAST_NAME": {"file": "$FAST_FILE", "label": "Qwen3 0.6B (local, fastest)",
+                 "n_ctx": 4096, "kv_cache": "q8_0", "preload": true,
+                 "template_kwargs": {"enable_thinking": false}},
   "$EMBED_NAME": {"file": "$EMBED_FILE", "embedding": true}
 }
 JSON
