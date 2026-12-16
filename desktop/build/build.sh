@@ -29,6 +29,11 @@ MODEL_FILE="qwen2.5-1.5b-instruct-q4_k_m.gguf"
 FAST_NAME="qwen3:0.6b"
 FAST_URL="https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf"
 FAST_FILE="Qwen3-0.6B-Q4_K_M.gguf"
+# NSIS cannot write an installer over 2 GB. With Live's speech models the Windows
+# payload no longer fits both chat models, so the smaller one is left out there
+# (FAST_MODEL=1 puts it back; something else of that size then has to go). To add
+# it after installing, put the file in models\ and its entry in models\models.json.
+if [ "$TARGET" = windows ]; then FAST_MODEL="${FAST_MODEL:-0}"; else FAST_MODEL="${FAST_MODEL:-1}"; fi
 # Embedding model for the Knowledge Base (768 dims, zero-padded to 1536 by the backend).
 EMBED_NAME="nomic-embed-text"
 # Live's offline speech: https://github.com/k2-fsa/sherpa-onnx/releases
@@ -54,7 +59,7 @@ mkdir -p "$STAGE"/{app,frontend,node,models,launcher}
 # --------------------------------------------------------------------------- #
 say "Downloading runtimes and the models (cached in $CACHE)"
 fetch "$MODEL_URL" "$MODEL_FILE"
-fetch "$FAST_URL" "$FAST_FILE"
+if [ "$FAST_MODEL" = 1 ]; then fetch "$FAST_URL" "$FAST_FILE"; fi
 fetch "$EMBED_URL" "$EMBED_FILE"
 if [ "$TARGET" = windows ]; then
   fetch "https://www.python.org/ftp/python/$PY_VERSION/python-$PY_VERSION-embed-amd64.zip" "python-$PY_VERSION-embed-amd64.zip"
@@ -154,7 +159,8 @@ if [ "$TARGET" = windows ]; then
 fi
 
 # --------------------------------------------------------------------------- #
-say "Local AI: llama.cpp and the bundled models ($MODEL_NAME, $FAST_NAME, $EMBED_NAME)"
+BUNDLED="$MODEL_NAME, $EMBED_NAME"; if [ "$FAST_MODEL" = 1 ]; then BUNDLED="$MODEL_NAME, $FAST_NAME, $EMBED_NAME"; fi
+say "Local AI: llama.cpp and the bundled models ($BUNDLED)"
 # The backend runs the models itself (src/llms/local_engine.py); no Ollama.
 LLAMA_PKG="$CACHE/llama_cpp-$TARGET"
 if [ ! -d "$LLAMA_PKG/llama_cpp/lib" ]; then
@@ -162,16 +168,24 @@ if [ ! -d "$LLAMA_PKG/llama_cpp/lib" ]; then
 fi
 rm -rf "${SITE:?}/llama_cpp"
 cp -a "$LLAMA_PKG/llama_cpp" "$SITE/"
-cp "$CACHE/$MODEL_FILE" "$CACHE/$FAST_FILE" "$CACHE/$EMBED_FILE" "$STAGE/models/"
+cp "$CACHE/$MODEL_FILE" "$CACHE/$EMBED_FILE" "$STAGE/models/"
+FAST_ENTRY=""
+if [ "$FAST_MODEL" = 1 ]; then
+  cp "$CACHE/$FAST_FILE" "$STAGE/models/"
+  FAST_ENTRY=$(cat <<JSON
+  "$FAST_NAME": {"file": "$FAST_FILE", "label": "Qwen3 0.6B (local, fastest)",
+                 "n_ctx": 4096, "kv_cache": "q8_0", "preload": true,
+                 "template_kwargs": {"enable_thinking": false}},
+JSON
+)
+fi
 # Keys are documented in src/llms/local_engine.py. Qwen3 answers without its
 # "thinking" step (much faster) and keeps its large context cache at 8 bits.
 cat > "$STAGE/models/models.json" <<JSON
 {
   "$MODEL_NAME": {"file": "$MODEL_FILE", "label": "Qwen2.5 1.5B (local)",
                    "n_ctx": 8192, "preload": true},
-  "$FAST_NAME": {"file": "$FAST_FILE", "label": "Qwen3 0.6B (local, fastest)",
-                 "n_ctx": 4096, "kv_cache": "q8_0", "preload": true,
-                 "template_kwargs": {"enable_thinking": false}},
+$FAST_ENTRY
   "$EMBED_NAME": {"file": "$EMBED_FILE", "embedding": true}
 }
 JSON
