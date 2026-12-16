@@ -317,4 +317,7 @@ const ChatMessageOutput = ({ msg }: { msg: Message }) => {
     )
 }
 
-export default ChatMessageOutput
+// Memoised: a message is drawn again only when it changes. Without this every
+// streamed word (and every key typed in the box) re-parsed the Markdown of every
+// message in the conversation.
+export default React.memo(ChatMessageOutput)

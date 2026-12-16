@@ -21,7 +21,7 @@ from src.schemas.common import SuccessResponse, FailureResponse, ConversationRol
 from src.services.agents.chat import AgentChatService
 from src.services.nosql.postgres_services import PostgresServices
 from src.core.globals import get_postgres_services
-from src.utils.common import send_event_data
+from src.utils.common import send_event_data, SSE_HEADERS
 from src.services.agents.llm_tasks import generate_general_chat_response
 from src.core.settings import system_setting
 from src.schemas.agents import ChatTitleRequest
@@ -225,7 +225,7 @@ async def agent_chat_streaming(
             # Wrap token in SSE event
             yield f"data: {token}\n\n"
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    return StreamingResponse(event_generator(), media_type="text/event-stream", headers=SSE_HEADERS)
 
 
 @chat_router.post("/title", operation_id="generate_chat_title")

@@ -60,4 +60,6 @@ def setup_logging():
     if ENVIRONMENT_MODE == "production":
         logger.add("logs/app.json", level="INFO", serialize=True, **common_config)
 
-    logger.add(sys.stderr, format=log_format, level="DEBUG")
+    # LOG_LEVEL=INFO (or WARNING) quietens the console; enqueue keeps a slow
+    # console or log pipe from holding up the event loop mid-answer.
+    logger.add(sys.stderr, format=log_format, level=os.getenv("LOG_LEVEL", "DEBUG").upper(), enqueue=True)

@@ -5,6 +5,29 @@ from src.core.settings import system_setting
 from src.core.database.postgres import PostgresManager
 from src.services.nosql.postgres_services import PostgresServices
 
+
+
+async def _load_configs(user_id: uuid.UUID):
+    """The user's model configs, read through the app's connection pool.
+
+    Outside the server's event loop (a worker thread, a task process) there is no
+    pool to share, so a short-lived engine is opened and closed again. It used to
+    open a new engine for every lookup and never close it: two fresh database
+    connections before the first word of every chat answer."""
+    from src.core.database import shared_manager_for_this_loop
+
+    manager = shared_manager_for_this_loop()
+    if manager is not None:
+        async with manager.get_session() as session:
+            return await PostgresServices(session).get_llm_model_configs_by_user_id(user_id)
+    manager = PostgresManager(system_setting.DATABASE_URL)
+    try:
+        async with manager.get_session() as session:
+            return await PostgresServices(session).get_llm_model_configs_by_user_id(user_id)
+    finally:
+        await manager.engine.dispose()
+
+
 async def resolve_api_key(
     user_id: uuid.UUID,
     provider: str,
@@ -30,10 +53,7 @@ async def resolve_api_key(
     try:
         # If postgres_services is not provided, initialize it locally
         if postgres_services is None:
-            pg_manager = PostgresManager(system_setting.DATABASE_URL)
-            async with pg_manager.get_session() as session:
-                services = PostgresServices(session)
-                configs = await services.get_llm_model_configs_by_user_id(user_id)
+            configs = await _load_configs(user_id)
         else:
             configs = await postgres_services.get_llm_model_configs_by_user_id(user_id)
             

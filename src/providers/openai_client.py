@@ -4,6 +4,7 @@ from openai.types.audio.transcription import Transcription
 
 
 from src.core.settings import system_setting
+from src.providers import shared_async_client
 
 
 def get_client(api_key: str | None = None):
@@ -11,7 +12,8 @@ def get_client(api_key: str | None = None):
 
 
 def aget_client(api_key: str | None = None):
-    return AsyncClient(api_key=api_key or system_setting.OPENAI_API_KEY)
+    key = api_key or system_setting.OPENAI_API_KEY
+    return shared_async_client("openai", key, lambda: AsyncClient(api_key=key))
 
 
 # Response Completion Type of OpenAI for Non Streaming Response

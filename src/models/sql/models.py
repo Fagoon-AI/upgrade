@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
-from sqlalchemy import Column, String, Boolean, DateTime, ForeignKey, Integer, JSON, Text, LargeBinary
+from sqlalchemy import Column, String, Boolean, DateTime, ForeignKey, Index, Integer, JSON, Text, LargeBinary
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from pgvector.sqlalchemy import Vector
@@ -79,6 +79,7 @@ class Agent(Base):
 
 class AgentChatHistory(Base):
     __tablename__ = "agent_chat_histories"
+    __table_args__ = (Index("ix_agent_chat_histories_user_id_agent_id", "user_id", "agent_id"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     agent_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"))
@@ -93,6 +94,7 @@ class AgentChatHistory(Base):
 
 class AgentChat(Base):
     __tablename__ = "agent_chats"
+    __table_args__ = (Index("ix_agent_chats_history_id_created_at", "history_id", "created_at"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     history_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("agent_chat_histories.id", ondelete="CASCADE"))
@@ -105,6 +107,7 @@ class AgentChat(Base):
 
 class UpgradeChatHistory(Base):
     __tablename__ = "upgrade_chat_histories"
+    __table_args__ = (Index("ix_upgrade_chat_histories_user_id_updated_at", "user_id", "updated_at"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
@@ -117,6 +120,7 @@ class UpgradeChatHistory(Base):
 
 class UpgradeChat(Base):
     __tablename__ = "upgrade_chats"
+    __table_args__ = (Index("ix_upgrade_chats_history_id_created_at", "history_id", "created_at"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     history_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("upgrade_chat_histories.id", ondelete="CASCADE"))
@@ -168,6 +172,7 @@ class FileReference(Base):
 
 class DocumentChunk(Base):
     __tablename__ = "document_chunks"
+    __table_args__ = (Index("ix_document_chunks_file_ref_id", "file_ref_id"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     file_ref_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("file_references.id", ondelete="CASCADE"))

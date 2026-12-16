@@ -57,15 +57,31 @@ def _models_dir() -> Path | None:
     return Path(value) if value else None
 
 
+_manifest_cache: tuple[Any, dict[str, dict[str, Any]]] | None = None
+
+
 def _manifest() -> dict[str, dict[str, Any]]:
+    """models.json, read again only when the file changes (it is asked for on
+    every chat message and model lookup)."""
+    global _manifest_cache
     folder = _models_dir()
-    if not folder or not (folder / "models.json").is_file():
+    if not folder:
         return {}
+    path = folder / "models.json"
     try:
-        return json.loads((folder / "models.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        logger.error(f"Local models: cannot read {folder / 'models.json'}: {e}")
+        stat = path.stat()
+    except OSError:
         return {}
+    stamp = (str(path), stat.st_mtime_ns, stat.st_size)
+    if _manifest_cache is not None and _manifest_cache[0] == stamp:
+        return _manifest_cache[1]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        logger.error(f"Local models: cannot read {path}: {e}")
+        return {}
+    _manifest_cache = (stamp, data)
+    return data
 
 
 def _key(model: str) -> str:

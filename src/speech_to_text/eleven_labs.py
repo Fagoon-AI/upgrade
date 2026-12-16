@@ -1,8 +1,13 @@
+from __future__ import annotations
+
 from io import BytesIO
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 from typing_extensions import override
 
-from src.providers.elevenlabs_client import aget_client, AsyncElevenLabs
+from src.providers.elevenlabs_client import aget_client
+
+if TYPE_CHECKING:  # the SDK is slow to import; see src/providers/elevenlabs_client.py
+    from src.providers.elevenlabs_client import AsyncElevenLabs
 from src.schemas.speech_to_text import BaseSTTConfig
 from src.speech_to_text.base import BaseSpeechToText
 

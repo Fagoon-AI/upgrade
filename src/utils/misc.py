@@ -1,3 +1,4 @@
+import os
 import re
 import random
 import string
@@ -101,9 +102,19 @@ def read_yml_file(file_path: str):
         return yaml.safe_load(f.read())
 
 
+_model_cards: dict = {}
+
+
 def get_model_card(file_path: str) -> Optional[Any]:
-    model_card = read_yml_file(file_path)
-    return model_card if model_card is not None else None
+    """The parsed model card. Read again only when the file changes: this runs on
+    every chat message, and parsing YAML there holds up the event loop."""
+    stat = os.stat(file_path)
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    cached = _model_cards.get(file_path)
+    if cached is None or cached[0] != stamp:
+        cached = (stamp, read_yml_file(file_path))
+        _model_cards[file_path] = cached
+    return cached[1]
 
 
 def get_model_id_and_service(path, model_name) -> Tuple[Optional[str], Optional[str]]:

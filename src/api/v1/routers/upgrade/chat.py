@@ -23,7 +23,7 @@ from src.services.upgrade.chat import UpgradeChatService
 from src.models.auth_models.user_model import UserInDB
 from src.storages.file_storage import FileStorageService
 from src.services.document_processor import DocumentProcessor
-from src.utils.common import generate_uuid
+from src.utils.common import generate_uuid, SSE_HEADERS
 
 from src.schemas.chat_context import ChatContext
 from src.services.chat_stream_orchestrator import ChatStreamOrchestrator
@@ -110,19 +110,20 @@ async def get_my_conversations(
             )
             total_count = await session.scalar(count_stmt)
 
-            # For each history, fetch the most recent chat entry (if any)
-            for h in histories:
-                last_msg = None
-                chat_stmt = (
-                    select(UpgradeChat)
-                    .where(UpgradeChat.history_id == h.id)
-                    .order_by(UpgradeChat.created_at.desc())
-                    .limit(1)
+            # The most recent message of every listed conversation, in one query
+            # (it was one query per conversation, on every load of the sidebar).
+            last_messages = {}
+            if histories:
+                last_stmt = (
+                    select(UpgradeChat.history_id, UpgradeChat.content)
+                    .where(UpgradeChat.history_id.in_([h.id for h in histories]))
+                    .distinct(UpgradeChat.history_id)
+                    .order_by(UpgradeChat.history_id, UpgradeChat.created_at.desc())
                 )
-                chat_res = await session.execute(chat_stmt)
-                last_chat = chat_res.scalars().first()
-                if last_chat:
-                    last_msg = last_chat.content
+                last_messages = {row.history_id: row.content for row in await session.execute(last_stmt)}
+
+            for h in histories:
+                last_msg = last_messages.get(h.id)
 
                 conversations.append(
                     {
@@ -309,7 +310,7 @@ async def stream_chat_completion_request(
         )
 
         orchestrator = ChatStreamOrchestrator(chat_context, background_tasks)
-        return StreamingResponse(orchestrator.stream(), media_type="text/event-stream")
+        return StreamingResponse(orchestrator.stream(), media_type="text/event-stream", headers=SSE_HEADERS)
 
     except Exception as e:
         logger.error("Error during chat streaming: {}", e, exc_info=True)

@@ -1,14 +1,15 @@
+from __future__ import annotations
+
 import json
 from loguru import logger
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Union
 
 from src.llms.base import BaseLLM
 from src.schemas.llm import BaseLLMConfig
-from src.providers.anthropic_client import (
-    aget_client,
-    AsyncAnthropic,
-    AnthropicChatCompletion,
-)
+from src.providers.anthropic_client import aget_client
+
+if TYPE_CHECKING:  # the SDK is slow to import; see src/providers/anthropic_client.py
+    from src.providers.anthropic_client import AsyncAnthropic, AnthropicChatCompletion
 
 
 class AnthropicLLM(BaseLLM):

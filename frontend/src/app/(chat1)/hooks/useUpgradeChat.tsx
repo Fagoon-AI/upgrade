@@ -103,6 +103,36 @@ export const useSendMessage = () => {
             let currentToolSelection = "";
             let currentImage = "";
             let buffer = "";
+            let lastDraw = 0;
+            // Put what has arrived so far into the conversation shown on screen.
+            const showProgress = () => {
+                queryClient.setQueryData(
+                    ["conversation", conversationId],
+                    (old: any) => {
+                        if (!old) return old;
+                        const prevMessages = old.data?.messages ?? [];
+                        const newMessages = [...prevMessages];
+
+                        if (newMessages.length > 0 && newMessages[newMessages.length - 1].role === "assistant") {
+                            newMessages[newMessages.length - 1] = {
+                                ...newMessages[newMessages.length - 1],
+                                content: currentData,
+                                logs: currentLogs,
+                                toolSelection: currentToolSelection,
+                                image: currentImage
+                            };
+                        }
+
+                        return {
+                            ...old,
+                            data: {
+                                ...old.data,
+                                messages: newMessages,
+                            },
+                        };
+                    }
+                );
+            };
             if (reader) {
                 try {
                     while (true) {
@@ -139,35 +169,16 @@ export const useSendMessage = () => {
                                 }
                             }
 
-                            // Update query cache progressively
-                            queryClient.setQueryData(
-                                ["conversation", conversationId],
-                                (old: any) => {
-                                    if (!old) return old;
-                                    const prevMessages = old.data?.messages ?? [];
-                                    const newMessages = [...prevMessages];
-                                    
-                                    if (newMessages.length > 0 && newMessages[newMessages.length - 1].role === "assistant") {
-                                        newMessages[newMessages.length - 1] = {
-                                            ...newMessages[newMessages.length - 1],
-                                            content: currentData,
-                                            logs: currentLogs,
-                                            toolSelection: currentToolSelection,
-                                            image: currentImage
-                                        };
-                                    }
-
-                                    return {
-                                        ...old,
-                                        data: {
-                                            ...old.data,
-                                            messages: newMessages,
-                                        },
-                                    };
-                                }
-                            );
+                            // Draw at most 20 times a second: words can arrive
+                            // faster than the screen can usefully show them.
+                            const now = performance.now();
+                            if (now - lastDraw >= 50) {
+                                lastDraw = now;
+                                showProgress();
+                            }
                         }
                     }
+                    showProgress();
                 } finally {
                     reader.releaseLock();
                 }
