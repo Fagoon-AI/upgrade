@@ -6,7 +6,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { IoMdLogOut } from "react-icons/io";
-import { FiChevronRight, FiMenu, FiSettings } from "react-icons/fi";
+import { FiChevronRight, FiMenu, FiMic, FiSettings } from "react-icons/fi";
 import { LuWorkflow } from "react-icons/lu";
 import { FaCode } from "react-icons/fa6";
 import { TbDatabaseCog } from "react-icons/tb";
@@ -65,6 +65,8 @@ const Sidebar = () => {
       setActiveRoute("/coder");
     } else if (pathname.includes("/manage-models")) {
       setActiveRoute("/manage-models");
+    } else if (pathname.startsWith("/live")) {
+      setActiveRoute("/live");
     }
   }, [pathname]);
 
@@ -114,6 +116,11 @@ const Sidebar = () => {
   }
 
   const navigationItems = [
+    {
+      icon: FiMic,
+      label: "Live",
+      route: "/live",
+    },
     {
       icon: LuWorkflow,
       label: "Workflows",

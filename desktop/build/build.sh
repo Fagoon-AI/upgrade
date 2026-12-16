@@ -31,6 +31,10 @@ FAST_URL="https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B
 FAST_FILE="Qwen3-0.6B-Q4_K_M.gguf"
 # Embedding model for the Knowledge Base (768 dims, zero-padded to 1536 by the backend).
 EMBED_NAME="nomic-embed-text"
+# Live's offline speech: https://github.com/k2-fsa/sherpa-onnx/releases
+SHERPA_MODELS="https://github.com/k2-fsa/sherpa-onnx/releases/download"
+WHISPER_SIZE="${WHISPER_SIZE:-base}"            # tiny, base, small, medium: bigger hears better, slower
+VOICE="${VOICE:-vits-piper-en_US-amy-low}"
 EMBED_URL="https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q8_0.gguf"
 EMBED_FILE="nomic-embed-text-v1.5.Q8_0.gguf"
 APP_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$REPO/pyproject.toml" | head -1)"
@@ -64,13 +68,17 @@ say "Python runtime and backend dependencies"
 REQ_IN="$STAGE/requirements.in"
 sed -n '/^dependencies = \[/,/^\]/p' "$REPO/pyproject.toml" | grep -oE '"[^"]+"' | tr -d '"' > "$REQ_IN"
 printf 'pgserver==0.1.4\npystray>=0.19\ndiskcache>=5.6\n' >> "$REQ_IN"
+# Live: offline speech in the backend (sherpa-onnx 2 dropped the phonemizer
+# the Piper voice needs), and the companion that controls the computer.
+printf 'sherpa-onnx>=1.12,<2\n' >> "$REQ_IN"
+grep -v '^#' "$REPO/desktop/companion/requirements.txt" >> "$REQ_IN"
 
 if [ "$TARGET" = windows ]; then
   PLATFORM=x86_64-pc-windows-msvc
   mkdir -p "$STAGE/python"
   unzip -q "$CACHE/python-$PY_VERSION-embed-amd64.zip" -d "$STAGE/python"
   # The ._pth file is the embeddable Python's sys.path (PYTHONPATH is ignored).
-  printf 'python312.zip\n.\nLib\\site-packages\n..\\app\nimport site\n' > "$STAGE/python/python312._pth"
+  printf 'python312.zip\n.\nLib\\site-packages\n..\\app\n..\\companion\nimport site\n' > "$STAGE/python/python312._pth"
   SITE="$STAGE/python/Lib/site-packages"
 else
   PLATFORM=x86_64-manylinux_2_28
@@ -167,6 +175,27 @@ cat > "$STAGE/models/models.json" <<JSON
   "$EMBED_NAME": {"file": "$EMBED_FILE", "embedding": true}
 }
 JSON
+
+# --------------------------------------------------------------------------- #
+say "Live: offline speech (Whisper $WHISPER_SIZE, a Piper voice) and the companion"
+# Read by src/services/live/speech.py from models/speech/<folder>.
+SPEECH="$STAGE/models/speech"
+fetch "$SHERPA_MODELS/asr-models/sherpa-onnx-whisper-$WHISPER_SIZE.tar.bz2" "sherpa-onnx-whisper-$WHISPER_SIZE.tar.bz2"
+fetch "$SHERPA_MODELS/tts-models/$VOICE.tar.bz2" "$VOICE.tar.bz2"
+rm -rf "$SPEECH" "$CACHE/speech-unpacked"
+mkdir -p "$SPEECH/whisper-$WHISPER_SIZE" "$SPEECH/voice" "$CACHE/speech-unpacked"
+tar -xjf "$CACHE/sherpa-onnx-whisper-$WHISPER_SIZE.tar.bz2" -C "$CACHE/speech-unpacked"
+tar -xjf "$CACHE/$VOICE.tar.bz2" -C "$CACHE/speech-unpacked"
+W="$CACHE/speech-unpacked/sherpa-onnx-whisper-$WHISPER_SIZE"
+cp "$W/$WHISPER_SIZE-encoder.int8.onnx" "$W/$WHISPER_SIZE-decoder.int8.onnx" "$W/$WHISPER_SIZE-tokens.txt" "$SPEECH/whisper-$WHISPER_SIZE/"
+V="$CACHE/speech-unpacked/$VOICE"
+cp "$V"/*.onnx "$V/tokens.txt" "$SPEECH/voice/"
+cp -a "$V/espeak-ng-data" "$SPEECH/voice/"
+[ -f "$V/MODEL_CARD" ] && cp "$V/MODEL_CARD" "$SPEECH/voice/"
+rm -rf "$CACHE/speech-unpacked"
+mkdir -p "$STAGE/companion"
+cp -a "$REPO/desktop/companion/upgrade_companion" "$REPO/desktop/companion/NOTICE" "$STAGE/companion/"
+find "$STAGE/companion" -name '__pycache__' -type d -prune -exec rm -rf {} +
 
 # --------------------------------------------------------------------------- #
 say "Launcher"

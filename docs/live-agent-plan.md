@@ -1,5 +1,10 @@
 # Plan: a voice and screen agent in Upgrade
 
+> Built since this plan was written: see [live.md](live.md) for what exists, how it
+> was measured and what is still untested. Decisions taken: Windows only, the window
+> is read as a list of controls (no bundled vision model), it acts for real with
+> confirmations for risky steps, and speech is local Whisper.
+
 Goal: talk to Upgrade, and it sees the screen, calls tools while you speak, and works
 inside any desktop app, with any model API or fully offline with the bundled models.
 The reference is [Freefall](https://github.com/walidboulanouar/freefall) (MIT licence,

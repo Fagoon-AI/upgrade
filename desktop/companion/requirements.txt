@@ -1,0 +1,4 @@
+# What the companion needs on Windows (installed into the desktop app's Python).
+websockets>=13
+comtypes>=1.4 ; sys_platform == "win32"
+sounddevice>=0.4.6

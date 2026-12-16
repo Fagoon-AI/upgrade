@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import functools
 import json
 import os
 import re
@@ -284,7 +285,17 @@ def _params(options: dict[str, Any]) -> dict[str, Any]:
         p["max_tokens"] = int(options["max_tokens"])
     if options.get("response_format"):
         p["response_format"] = options["response_format"]
+    if options.get("grammar"):
+        p["grammar"] = _grammar(options["grammar"])
     return p
+
+
+@functools.lru_cache(maxsize=64)
+def _grammar(text: str):
+    """A compiled GBNF grammar the answer must follow (see services/live/prompt.py)."""
+    from llama_cpp import LlamaGrammar
+
+    return LlamaGrammar.from_string(text, verbose=False)
 
 
 def _reset_timing(llm: Any) -> None:
@@ -361,8 +372,9 @@ def _complete(model: str, messages: list[dict[str, Any]], options: dict[str, Any
 
 
 async def chat(model: str, messages: list[dict[str, Any]], **options: Any) -> str:
-    """The model's answer. Options: temperature, top_p, max_tokens and response_format
-    ({"type": "json_object"}, optionally with a JSON "schema" the answer must follow)."""
+    """The model's answer. Options: temperature, top_p, max_tokens, response_format
+    ({"type": "json_object"}, optionally with a JSON "schema" the answer must follow)
+    and grammar (GBNF text the answer must follow)."""
     return (await asyncio.to_thread(_complete, model, messages, options))[0]
 
 
