@@ -105,6 +105,12 @@ class Settings(BaseSettings):
     GOOGLE_API_KEY: Optional[str] = None
     ANTHROPIC_API_KEY: Optional[str] = None
     OLLAMA_BASE_URL: Optional[str] = None
+    # Local embedding model served by Ollama (e.g. "nomic-embed-text"), used for the
+    # knowledge base when no OpenAI or Gemini key is configured.
+    OLLAMA_EMBEDDING_MODEL: Optional[str] = None
+    # Folder with GGUF models and a models.json manifest, run in-process with llama.cpp
+    # (see src/llms/local_engine.py). Used by the desktop app instead of an Ollama server.
+    LOCAL_MODELS_DIR: Optional[str] = None
     CLOUDFLARE_ACCOUNT_ID: Optional[str] = None
     CLOUDFLARE_API_TOKEN: Optional[str] = None
     ENV: str = "development"

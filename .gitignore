@@ -199,3 +199,6 @@ QR.html
 DUAL_MODE_IMPLEMENTATION.md
 DB_SWITCH_IMPLEMENTATION.md
 IMPLEMENTATION_PHASES.md
+# Desktop app sources (the generic build/ and assets/ rules above would hide them)
+!desktop/build/
+!desktop/assets/

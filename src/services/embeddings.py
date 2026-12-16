@@ -8,7 +8,8 @@ from src.services.api_key_resolver import resolve_api_key
 async def get_embedding_service(user_id: str, agent_id: Optional[str] = None) -> LLMService:
     """
     Dynamically resolve an embedding service based on the user's available API keys.
-    Prefers OpenAI, falls back to Gemini.
+    Prefers OpenAI, falls back to Gemini, then to a local Ollama embedding
+    model (OLLAMA_EMBEDDING_MODEL) so the knowledge base also works offline.
     """
     uid = uuid.UUID(str(user_id))
     
@@ -45,5 +46,8 @@ async def get_embedding_service(user_id: str, agent_id: Optional[str] = None) ->
         return LLMService(config=BaseLLMConfig(provider="openai", model="text-embedding-3-small", api_key=system_setting.OPENAI_API_KEY))
     if system_setting.GEMINI_API_KEY:
         return LLMService(config=BaseLLMConfig(provider="gemini", model="gemini-embedding-2", api_key=system_setting.GEMINI_API_KEY))
+    if system_setting.OLLAMA_EMBEDDING_MODEL:
+        logger.info("Using local Ollama model {} for embeddings.", system_setting.OLLAMA_EMBEDDING_MODEL)
+        return LLMService(config=BaseLLMConfig(provider="ollama", model=system_setting.OLLAMA_EMBEDDING_MODEL))
 
     raise ValueError("No valid embedding provider could be resolved for the user.")

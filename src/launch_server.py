@@ -75,6 +75,10 @@ async def _auto_pull_ollama_model():
     provider = os.environ.get("FALLBACK_MODEL_PROVIDER") or getattr(system_setting, "FALLBACK_MODEL_PROVIDER", "ollama")
     model_name = os.environ.get("FALLBACK_MODEL_NAME") or getattr(system_setting, "FALLBACK_MODEL_NAME", "llama3.2:latest")
     
+    from src.llms import local_engine
+    if local_engine.serves(model_name):
+        return  # the desktop app runs this model itself; there is no Ollama server
+
     if provider == "ollama" and ollama_url:
         # Strip trailing slash if present
         ollama_url = ollama_url.rstrip("/")
@@ -188,6 +192,10 @@ async def lifespan(app: FastAPI):
 
     # Automatically pull configured Ollama fallback model in the background
     asyncio.create_task(_auto_pull_ollama_model())
+
+    # Desktop app: load the built-in local models now, not on the first message
+    from src.llms import local_engine
+    local_engine.preload()
 
     yield
 

@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from datetime import datetime
 from typing import List, Optional
@@ -5,6 +6,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from src.core.globals import get_postgres_services
+from src.llms import local_engine
 from src.models.auth_models.user_model import UserInDB
 from src.schemas.llm import (
     LLMModelConfigCreate,
@@ -61,6 +63,53 @@ async def list_supported_providers() -> dict:
     }
 
 
+@router.get("/local", status_code=status.HTTP_200_OK)
+async def list_local_models(request: Request) -> list[dict]:
+    """The models that run inside the app itself (desktop app; empty elsewhere)."""
+    _get_authenticated_user(request)
+    return [
+        {"model_id": m["model_id"], "name": m["label"], "provider": local_engine.PROVIDER}
+        for m in local_engine.chat_models()
+    ]
+
+
+_builtin_lock = asyncio.Lock()
+_builtin_done: set[str] = set()
+
+
+async def _add_builtin_models(postgres_services: PostgresServices, user_id: uuid.UUID) -> None:
+    """Desktop app: list the built-in local models under each account's models.
+
+    Each one is added once per account; one the user deleted stays deleted.
+    """
+    builtin = local_engine.chat_models()
+    if not builtin or str(user_id) in _builtin_done:
+        return
+    async with _builtin_lock:
+        if str(user_id) in _builtin_done:
+            return
+        configs = await postgres_services.get_llm_model_configs_by_user_id(user_id, include_deleted=True)
+        have = {
+            (c.model_id or "").removesuffix(":latest")
+            for c in configs
+            if (c.provider or "").lower() == local_engine.PROVIDER
+        }
+        for model in builtin:
+            if model["model_id"] not in have:
+                await postgres_services.create_llm_model_config({
+                    "user_id": user_id,
+                    "name": model["label"],
+                    "provider": local_engine.PROVIDER,
+                    "model_id": model["model_id"],
+                    "api_key": None,
+                    "features": list(SUPPORTED_FEATURES),
+                    "agent_ids": [],
+                    "workflow_ids": [],
+                    "is_deleted": False,
+                })
+        _builtin_done.add(str(user_id))
+
+
 @router.post("", response_model=LLMModelConfigResponse, status_code=status.HTTP_201_CREATED)
 async def create_llm_model_config(
     input_data: LLMModelConfigCreate,
@@ -104,7 +153,9 @@ async def list_llm_model_configs(
     postgres_services: PostgresServices = Depends(get_postgres_services),
 ):
     current_user = _get_authenticated_user(request)
-    model_configs = await postgres_services.get_llm_model_configs_by_user_id(uuid.UUID(str(current_user.id)))
+    user_id = uuid.UUID(str(current_user.id))
+    await _add_builtin_models(postgres_services, user_id)
+    model_configs = await postgres_services.get_llm_model_configs_by_user_id(user_id)
     return [_to_response(config) for config in model_configs]
 
 
