@@ -22,7 +22,7 @@ from src.api.v1.routers.workflow import (
     discovery,
     workflow_api,
 )
-from src.api.v1.routers import webhook_router
+from src.api.v1.routers import live, webhook_router
 from src.api.v1.routers.agents import (
     agents_router,
     modelcard_router,
@@ -192,5 +192,7 @@ def setup_and_combine_all_routers() -> APIRouter:
     router.include_router(discovery.router, prefix="/discovery", tags=["Discovery"])
     router.include_router(workflow_api.router, tags=["Workflow API"])
     router.include_router(agent_api.router, tags=["Agent API"])
+    # Live: voice and computer control (WebSocket)
+    router.include_router(live.router, prefix="/live", tags=["Live"])
 
     return router

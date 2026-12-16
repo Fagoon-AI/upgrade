@@ -24,18 +24,34 @@ const ChatPage = () => {
 
     const { data, isLoading: conversationLoading } = useConversationHistory(historyId);
 
+    // One view object per stored message, kept for as long as the stored message
+    // is the same object. While an answer streams only its last message changes,
+    // so only that one is drawn again.
+    const viewCache = useRef(new WeakMap<object, any>());
     const messages = React.useMemo(() => {
-        return data?.data?.messages.map((item: any) => ({
-            role: item.role,
-            message: {
-                data: item.content,
-                metadata: item.metadata,
-            },
-        })) ?? [];
+        return data?.data?.messages.map((item: any) => {
+            let view = viewCache.current.get(item);
+            if (!view) {
+                view = {
+                    role: item.role,
+                    message: {
+                        data: item.content,
+                        metadata: item.metadata,
+                    },
+                };
+                viewCache.current.set(item, view);
+            }
+            return view;
+        }) ?? [];
     }, [data?.data?.messages]);
 
     const isLoading = sendMessage.isPending || contextIsLoading;
-    const isThinking = isLoading || isWaitingForResponse;
+    const isBusy = isLoading || isWaitingForResponse;
+    // "Thinking" only until the first words arrive; after that the answer itself
+    // is on screen and grows as it streams.
+    const lastMessage = messages[messages.length - 1];
+    const answerStarted = lastMessage?.role === "assistant" && !!lastMessage.message.data;
+    const isThinking = isBusy && !answerStarted;
     const [dotCount, setDotCount] = useState(1);
 
     useEffect(() => {
@@ -125,7 +141,7 @@ const ChatPage = () => {
                     <>
                         <div className="max-w-4xl mx-auto space-y-4 pb-10">
                             {messages.map((msg: any, index: number) => {
-                                if (isThinking && index === messages.length - 1 && msg.role === "assistant") {
+                                if (isThinking && index === messages.length - 1 && msg.role === "assistant" && !msg.message.data) {
                                     return null;
                                 }
                                 return (

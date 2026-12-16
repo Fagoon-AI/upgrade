@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import functools
 import json
 import os
 import re
@@ -57,15 +58,31 @@ def _models_dir() -> Path | None:
     return Path(value) if value else None
 
 
+_manifest_cache: tuple[Any, dict[str, dict[str, Any]]] | None = None
+
+
 def _manifest() -> dict[str, dict[str, Any]]:
+    """models.json, read again only when the file changes (it is asked for on
+    every chat message and model lookup)."""
+    global _manifest_cache
     folder = _models_dir()
-    if not folder or not (folder / "models.json").is_file():
+    if not folder:
         return {}
+    path = folder / "models.json"
     try:
-        return json.loads((folder / "models.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
-        logger.error(f"Local models: cannot read {folder / 'models.json'}: {e}")
+        stat = path.stat()
+    except OSError:
         return {}
+    stamp = (str(path), stat.st_mtime_ns, stat.st_size)
+    if _manifest_cache is not None and _manifest_cache[0] == stamp:
+        return _manifest_cache[1]
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        logger.error(f"Local models: cannot read {path}: {e}")
+        return {}
+    _manifest_cache = (stamp, data)
+    return data
 
 
 def _key(model: str) -> str:
@@ -268,7 +285,17 @@ def _params(options: dict[str, Any]) -> dict[str, Any]:
         p["max_tokens"] = int(options["max_tokens"])
     if options.get("response_format"):
         p["response_format"] = options["response_format"]
+    if options.get("grammar"):
+        p["grammar"] = _grammar(options["grammar"])
     return p
+
+
+@functools.lru_cache(maxsize=64)
+def _grammar(text: str):
+    """A compiled GBNF grammar the answer must follow (see services/live/prompt.py)."""
+    from llama_cpp import LlamaGrammar
+
+    return LlamaGrammar.from_string(text, verbose=False)
 
 
 def _reset_timing(llm: Any) -> None:
@@ -345,8 +372,9 @@ def _complete(model: str, messages: list[dict[str, Any]], options: dict[str, Any
 
 
 async def chat(model: str, messages: list[dict[str, Any]], **options: Any) -> str:
-    """The model's answer. Options: temperature, top_p, max_tokens and response_format
-    ({"type": "json_object"}, optionally with a JSON "schema" the answer must follow)."""
+    """The model's answer. Options: temperature, top_p, max_tokens, response_format
+    ({"type": "json_object"}, optionally with a JSON "schema" the answer must follow)
+    and grammar (GBNF text the answer must follow)."""
     return (await asyncio.to_thread(_complete, model, messages, options))[0]
 
 

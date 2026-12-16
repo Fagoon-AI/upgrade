@@ -117,7 +117,10 @@ class ChatStreamOrchestrator:
                 async for chunk in self._generate_audio_response():
                     yield chunk
 
-            self.background_tasks.add_task(self.response_manager.save_final_response)
+            # Saved before the stream closes. The page reloads the conversation as
+            # soon as the stream ends; saving afterwards in a background task let
+            # that reload arrive first and show the conversation without the answer.
+            await self.response_manager.save_final_response()
 
         # NEW: Catch the specific Rate Limit Error from the OpenAI client
         except openai.RateLimitError as e:

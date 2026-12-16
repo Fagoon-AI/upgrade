@@ -1,4 +1,5 @@
 import json
+import time
 import jwt
 import uuid
 from loguru import logger
@@ -288,33 +289,19 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
 
 class LoggingMiddleware(BaseHTTPMiddleware):
+    """One log line per request: method, path, status and how long it took.
+
+    Request bodies are not read or logged. Reading them here held every upload in
+    memory before its route ran, and logging them wrote passwords, chat messages
+    and base64 attachments (megabytes per line) to the log files."""
+
     async def dispatch(self, request: Request, call_next):
         if request.method == "OPTIONS":
             return await call_next(request)
-        log_parts = [f"Incoming request: {request.method} {request.url}"]
-        query_params = dict(request.query_params)
-        if query_params: log_parts.append(f"Params: {query_params}")
-
-        # Skip body reading for webhook routes to avoid consuming the stream for signature verification
-        if "/webhook/" in request.url.path:
-            logger.info(" | ".join(log_parts) + " | Body: [SKIPPED FOR WEBHOOK]")
-            return await call_next(request)
-
-        body_bytes = await request.body()
-        content_type = request.headers.get("content-type", "")
-        
-        async def receive() -> Message:
-            return {"type": "http.request", "body": body_bytes, "more_body": False}
-        request = Request(request.scope, receive)
-
-        if "application/json" in content_type:
-            try:
-                body = json.loads(body_bytes.decode("utf-8"))
-                log_parts.append(f"Body: {body}")
-            except Exception:
-                pass
-
-        logger.info(" | ".join(log_parts))
+        started = time.perf_counter()
         response = await call_next(request)
-        logger.info(f"Response: {response.status_code}")
+        logger.info(
+            f"{request.method} {request.url.path} -> {response.status_code} "
+            f"in {(time.perf_counter() - started) * 1000:.0f} ms"
+        )
         return response

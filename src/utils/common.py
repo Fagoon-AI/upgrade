@@ -106,6 +106,15 @@ def to_object_id(value: str) -> ObjectId:
         raise ValueError(f"Invalid ObjectId value: {value}") from e
 
 
+# Headers for every event stream. "no-transform" stops a proxy in front of the API
+# (the web app's own server, nginx, a tunnel) from compressing the stream, which
+# holds the words back and delivers the whole answer at once at the end.
+SSE_HEADERS = {
+    "Cache-Control": "no-cache, no-transform",
+    "X-Accel-Buffering": "no",
+}
+
+
 async def send_event_data(
     event_type: EventType, data: Union[str, dict]
 ) -> AsyncGenerator[str, None]:

@@ -71,6 +71,7 @@ Section "Upgrade" SecMain
   RMDir /r "$INSTDIR\app"
   RMDir /r "$INSTDIR\frontend"
   RMDir /r "$INSTDIR\launcher"
+  RMDir /r "$INSTDIR\companion"
   ; Earlier versions ran the model with Ollama; the backend runs it itself now.
   RMDir /r "$INSTDIR\ollama"
   RMDir /r "$INSTDIR\models"
@@ -83,6 +84,8 @@ Section "Upgrade" SecMain
   File /r "${STAGE}\frontend"
   File /r "${STAGE}\node"
   File /r "${STAGE}\launcher"
+  ; Live: the part that sees and controls this computer (desktop/companion).
+  File /r "${STAGE}\companion"
   ; The model (GGUF) doesn't compress; storing it saves build and install time.
   SetCompress off
   File /r "${STAGE}\models"

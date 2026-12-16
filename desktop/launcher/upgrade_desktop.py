@@ -138,7 +138,7 @@ def wait_for(check, what: str, seconds: int, proc: subprocess.Popen | None = Non
             return
         if proc is not None and proc.poll() is not None:
             break
-        time.sleep(1)
+        time.sleep(0.25)
     hint = f" See {logfile}." if logfile else ""
     raise StartupError(f"{what} did not start.{hint}")
 
@@ -223,6 +223,9 @@ class Launcher:
         self.ready = threading.Event()
         self.failed: str | None = None
         self._stopping = False
+        # The Live companion (voice and computer control) signs in to the
+        # backend with this; it changes on every start.
+        self.live_secret = secrets.token_urlsafe(32)
 
     # -- process plumbing ---------------------------------------------------
     def env(self) -> dict:
@@ -239,6 +242,7 @@ class Launcher:
             "FALLBACK_MODEL_PROVIDER": "ollama",
             "FALLBACK_MODEL_NAME": BUNDLED_MODEL,
             "OLLAMA_EMBEDDING_MODEL": EMBEDDING_MODEL,
+            "LIVE_COMPANION_SECRET": self.live_secret,
             # Local services must never go through a system or corporate proxy.
             "NO_PROXY": "127.0.0.1,localhost",
             "no_proxy": "127.0.0.1,localhost",
@@ -410,8 +414,29 @@ class Launcher:
             python_exe(), "-m", "uvicorn", "src.launch_server:app",
             "--host", "127.0.0.1", "--port", str(BACKEND_PORT), "--workers", "1",
         ], cwd=ROOT / "app")
-        wait_for(lambda: http_ok(f"http://127.0.0.1:{BACKEND_PORT}/docs"), "The backend", 300, proc,
-                 LOGS / "backend.log")
+        self.backend_proc = proc
+
+    def wait_for_backend(self) -> None:
+        wait_for(lambda: http_ok(f"http://127.0.0.1:{BACKEND_PORT}/docs"), "The backend", 300,
+                 self.backend_proc, LOGS / "backend.log")
+
+    def start_companion(self) -> None:
+        """Live: the part that sees and controls this computer and listens for
+        the talk keys (desktop/companion). Windows only. It keeps trying to
+        reach the backend by itself, and Upgrade works without it."""
+        folder = ROOT / "companion"
+        if not IS_WINDOWS or not (folder / "upgrade_companion").is_dir():
+            return
+        env = self.env()
+        env.pop("LIVE_COMPANION_SECRET", None)
+        env.update({
+            "UPGRADE_LIVE_SECRET": self.live_secret,
+            "UPGRADE_LIVE_SERVER": f"ws://127.0.0.1:{BACKEND_PORT}/api/v1/live/session",
+        })
+        try:
+            self.spawn("companion", [python_exe(), "-m", "upgrade_companion"], cwd=folder, env=env)
+        except OSError as e:
+            log(f"Live companion not started: {e}")
 
     def register_bundled_model(self) -> None:
         """Make sure the bundled models are listed under Manage Models for the
@@ -460,13 +485,15 @@ class Launcher:
             log(f"could not check the bundled models' registration: {e}")
 
     def start_frontend(self) -> None:
-        self.status = "Starting the web interface…"
         env = self.env()
         env.update({"PORT": str(FRONTEND_PORT), "HOSTNAME": "127.0.0.1", "NODE_ENV": "production"})
         node = ROOT / "node" / (("node" + EXE) if IS_WINDOWS else "bin/node")
-        proc = self.spawn("frontend", [str(node), "server.js"], cwd=ROOT / "frontend", env=env)
-        wait_for(lambda: http_ok(f"http://127.0.0.1:{FRONTEND_PORT}/"), "The web interface", 120, proc,
-                 LOGS / "frontend.log")
+        self.frontend_proc = self.spawn("frontend", [str(node), "server.js"], cwd=ROOT / "frontend", env=env)
+
+    def wait_for_frontend(self) -> None:
+        self.status = "Starting the web interface…"
+        wait_for(lambda: http_ok(f"http://127.0.0.1:{FRONTEND_PORT}/"), "The web interface", 120,
+                 self.frontend_proc, LOGS / "frontend.log")
 
     def start_all(self) -> None:
         try:
@@ -474,9 +501,14 @@ class Launcher:
             self.check_ports()
             self.start_postgres()
             self.migrate()
+            # The backend and the web interface start side by side: the web
+            # interface is up by the time the backend has loaded the models.
             self.start_backend()
-            self.register_bundled_model()
             self.start_frontend()
+            self.wait_for_backend()
+            self.start_companion()
+            self.register_bundled_model()
+            self.wait_for_frontend()
             self.status = "Running"
             log(f"Upgrade is running at {APP_URL}")
             webbrowser.open(APP_URL)
@@ -539,6 +571,7 @@ def run_tray(launcher: Launcher) -> None:
 
     icon = pystray.Icon("Upgrade", image, "Upgrade: starting…", menu=pystray.Menu(
         pystray.MenuItem("Open Upgrade", on_open, default=True),
+        pystray.MenuItem("Open Live (voice and computer control)", lambda icon, item: webbrowser.open(APP_URL + "/live")),
         pystray.MenuItem("Connect to Claude Desktop", on_connect_claude),
         pystray.MenuItem("Show logs", on_logs),
         pystray.MenuItem("Quit Upgrade", on_quit),

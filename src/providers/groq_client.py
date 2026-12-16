@@ -3,6 +3,7 @@ from groq.types.chat.chat_completion import ChatCompletion
 
 
 from src.core.settings import system_setting
+from src.providers import shared_async_client
 
 
 def get_client(api_key: str | None = None):
@@ -10,7 +11,8 @@ def get_client(api_key: str | None = None):
 
 
 def aget_client(api_key: str | None = None):
-    return AsyncGroq(api_key=api_key or system_setting.GROQ_API_KEY)
+    key = api_key or system_setting.GROQ_API_KEY
+    return shared_async_client("groq", key, lambda: AsyncGroq(api_key=key))
 
 # Response Completion Type of Groq for Non Streaming Response
 GroqChatCompletion = ChatCompletion

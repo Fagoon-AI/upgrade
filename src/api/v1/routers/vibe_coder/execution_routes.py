@@ -71,7 +71,8 @@ async def stream_ui_component(
         
         return StreamingResponse(
             service.stream_ui_code(request, user_llm_config),
-            media_type="text/event-stream"
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
         )
     except HTTPException:
         raise

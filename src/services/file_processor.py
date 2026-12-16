@@ -1,5 +1,5 @@
+import asyncio
 import base64
-import fitz  # PyMuPDF
 import uuid
 from typing import Any, Dict, List
 from loguru import logger
@@ -8,6 +8,13 @@ from pydantic import BaseModel
 from src.storages.file_storage import FileStorageService
 from src.services.nosql.postgres_services import PostgresServices
 from src.core.database.postgres import PostgresManager
+
+def _pdf_text(file_bytes: bytes) -> str:
+    import fitz  # PyMuPDF; loaded on first use, it is slow to import
+
+    with fitz.open(stream=file_bytes, filetype="pdf") as doc:
+        return "".join(page.get_text() for page in doc)
+
 
 class FileProcessingResult(BaseModel):
     """A simple data class to hold the results of file processing."""
@@ -46,7 +53,7 @@ class FileProcessor:
             # ref is FileReference model instance
             filename = ref.extra_metadata.get('filename', 'Unknown file')
             try:
-                file_bytes = self._storage_service.read_file(ref.extra_metadata['gcs_path'])
+                file_bytes = await asyncio.to_thread(self._storage_service.read_file, ref.extra_metadata['gcs_path'])
                 mime_type = ref.extra_metadata.get('mime_type', '')
 
                 if mime_type.startswith('image/'):
@@ -56,10 +63,9 @@ class FileProcessor:
                         "image_url": {"url": f"data:{mime_type};base64,{base64_content}"}
                     })
                 elif 'pdf' in mime_type:
-                    doc_text = ""
-                    with fitz.open(stream=file_bytes, filetype="pdf") as doc:
-                        for page in doc:
-                            doc_text += page.get_text()
+                    # In a worker thread: parsing a large PDF takes seconds, and
+                    # on the event loop it froze every other answer meanwhile.
+                    doc_text = await asyncio.to_thread(_pdf_text, file_bytes)
                     llm_content_blocks.append({
                         "type": "text",
                         "text": f"--- Start of content from {filename} ---\n\n{doc_text}\n\n--- End of content from {filename} ---",

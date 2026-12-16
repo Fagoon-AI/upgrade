@@ -29,8 +29,17 @@ MODEL_FILE="qwen2.5-1.5b-instruct-q4_k_m.gguf"
 FAST_NAME="qwen3:0.6b"
 FAST_URL="https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf"
 FAST_FILE="Qwen3-0.6B-Q4_K_M.gguf"
+# NSIS cannot write an installer over 2 GB. With Live's speech models the Windows
+# payload no longer fits both chat models, so the smaller one is left out there
+# (FAST_MODEL=1 puts it back; something else of that size then has to go). To add
+# it after installing, put the file in models\ and its entry in models\models.json.
+if [ "$TARGET" = windows ]; then FAST_MODEL="${FAST_MODEL:-0}"; else FAST_MODEL="${FAST_MODEL:-1}"; fi
 # Embedding model for the Knowledge Base (768 dims, zero-padded to 1536 by the backend).
 EMBED_NAME="nomic-embed-text"
+# Live's offline speech: https://github.com/k2-fsa/sherpa-onnx/releases
+SHERPA_MODELS="https://github.com/k2-fsa/sherpa-onnx/releases/download"
+WHISPER_SIZE="${WHISPER_SIZE:-base}"            # tiny, base, small, medium: bigger hears better, slower
+VOICE="${VOICE:-vits-piper-en_US-amy-low}"
 EMBED_URL="https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q8_0.gguf"
 EMBED_FILE="nomic-embed-text-v1.5.Q8_0.gguf"
 APP_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$REPO/pyproject.toml" | head -1)"
@@ -50,7 +59,7 @@ mkdir -p "$STAGE"/{app,frontend,node,models,launcher}
 # --------------------------------------------------------------------------- #
 say "Downloading runtimes and the models (cached in $CACHE)"
 fetch "$MODEL_URL" "$MODEL_FILE"
-fetch "$FAST_URL" "$FAST_FILE"
+if [ "$FAST_MODEL" = 1 ]; then fetch "$FAST_URL" "$FAST_FILE"; fi
 fetch "$EMBED_URL" "$EMBED_FILE"
 if [ "$TARGET" = windows ]; then
   fetch "https://www.python.org/ftp/python/$PY_VERSION/python-$PY_VERSION-embed-amd64.zip" "python-$PY_VERSION-embed-amd64.zip"
@@ -64,13 +73,17 @@ say "Python runtime and backend dependencies"
 REQ_IN="$STAGE/requirements.in"
 sed -n '/^dependencies = \[/,/^\]/p' "$REPO/pyproject.toml" | grep -oE '"[^"]+"' | tr -d '"' > "$REQ_IN"
 printf 'pgserver==0.1.4\npystray>=0.19\ndiskcache>=5.6\n' >> "$REQ_IN"
+# Live: offline speech in the backend (sherpa-onnx 2 dropped the phonemizer
+# the Piper voice needs), and the companion that controls the computer.
+printf 'sherpa-onnx>=1.12,<2\n' >> "$REQ_IN"
+grep -v '^#' "$REPO/desktop/companion/requirements.txt" >> "$REQ_IN"
 
 if [ "$TARGET" = windows ]; then
   PLATFORM=x86_64-pc-windows-msvc
   mkdir -p "$STAGE/python"
   unzip -q "$CACHE/python-$PY_VERSION-embed-amd64.zip" -d "$STAGE/python"
   # The ._pth file is the embeddable Python's sys.path (PYTHONPATH is ignored).
-  printf 'python312.zip\n.\nLib\\site-packages\n..\\app\nimport site\n' > "$STAGE/python/python312._pth"
+  printf 'python312.zip\n.\nLib\\site-packages\n..\\app\n..\\companion\nimport site\n' > "$STAGE/python/python312._pth"
   SITE="$STAGE/python/Lib/site-packages"
 else
   PLATFORM=x86_64-manylinux_2_28
@@ -146,7 +159,8 @@ if [ "$TARGET" = windows ]; then
 fi
 
 # --------------------------------------------------------------------------- #
-say "Local AI: llama.cpp and the bundled models ($MODEL_NAME, $FAST_NAME, $EMBED_NAME)"
+BUNDLED="$MODEL_NAME, $EMBED_NAME"; if [ "$FAST_MODEL" = 1 ]; then BUNDLED="$MODEL_NAME, $FAST_NAME, $EMBED_NAME"; fi
+say "Local AI: llama.cpp and the bundled models ($BUNDLED)"
 # The backend runs the models itself (src/llms/local_engine.py); no Ollama.
 LLAMA_PKG="$CACHE/llama_cpp-$TARGET"
 if [ ! -d "$LLAMA_PKG/llama_cpp/lib" ]; then
@@ -154,19 +168,48 @@ if [ ! -d "$LLAMA_PKG/llama_cpp/lib" ]; then
 fi
 rm -rf "${SITE:?}/llama_cpp"
 cp -a "$LLAMA_PKG/llama_cpp" "$SITE/"
-cp "$CACHE/$MODEL_FILE" "$CACHE/$FAST_FILE" "$CACHE/$EMBED_FILE" "$STAGE/models/"
+cp "$CACHE/$MODEL_FILE" "$CACHE/$EMBED_FILE" "$STAGE/models/"
+FAST_ENTRY=""
+if [ "$FAST_MODEL" = 1 ]; then
+  cp "$CACHE/$FAST_FILE" "$STAGE/models/"
+  FAST_ENTRY=$(cat <<JSON
+  "$FAST_NAME": {"file": "$FAST_FILE", "label": "Qwen3 0.6B (local, fastest)",
+                 "n_ctx": 4096, "kv_cache": "q8_0", "preload": true,
+                 "template_kwargs": {"enable_thinking": false}},
+JSON
+)
+fi
 # Keys are documented in src/llms/local_engine.py. Qwen3 answers without its
 # "thinking" step (much faster) and keeps its large context cache at 8 bits.
 cat > "$STAGE/models/models.json" <<JSON
 {
   "$MODEL_NAME": {"file": "$MODEL_FILE", "label": "Qwen2.5 1.5B (local)",
                    "n_ctx": 8192, "preload": true},
-  "$FAST_NAME": {"file": "$FAST_FILE", "label": "Qwen3 0.6B (local, fastest)",
-                 "n_ctx": 4096, "kv_cache": "q8_0", "preload": true,
-                 "template_kwargs": {"enable_thinking": false}},
+$FAST_ENTRY
   "$EMBED_NAME": {"file": "$EMBED_FILE", "embedding": true}
 }
 JSON
+
+# --------------------------------------------------------------------------- #
+say "Live: offline speech (Whisper $WHISPER_SIZE, a Piper voice) and the companion"
+# Read by src/services/live/speech.py from models/speech/<folder>.
+SPEECH="$STAGE/models/speech"
+fetch "$SHERPA_MODELS/asr-models/sherpa-onnx-whisper-$WHISPER_SIZE.tar.bz2" "sherpa-onnx-whisper-$WHISPER_SIZE.tar.bz2"
+fetch "$SHERPA_MODELS/tts-models/$VOICE.tar.bz2" "$VOICE.tar.bz2"
+rm -rf "$SPEECH" "$CACHE/speech-unpacked"
+mkdir -p "$SPEECH/whisper-$WHISPER_SIZE" "$SPEECH/voice" "$CACHE/speech-unpacked"
+tar -xjf "$CACHE/sherpa-onnx-whisper-$WHISPER_SIZE.tar.bz2" -C "$CACHE/speech-unpacked"
+tar -xjf "$CACHE/$VOICE.tar.bz2" -C "$CACHE/speech-unpacked"
+W="$CACHE/speech-unpacked/sherpa-onnx-whisper-$WHISPER_SIZE"
+cp "$W/$WHISPER_SIZE-encoder.int8.onnx" "$W/$WHISPER_SIZE-decoder.int8.onnx" "$W/$WHISPER_SIZE-tokens.txt" "$SPEECH/whisper-$WHISPER_SIZE/"
+V="$CACHE/speech-unpacked/$VOICE"
+cp "$V"/*.onnx "$V/tokens.txt" "$SPEECH/voice/"
+cp -a "$V/espeak-ng-data" "$SPEECH/voice/"
+[ -f "$V/MODEL_CARD" ] && cp "$V/MODEL_CARD" "$SPEECH/voice/"
+rm -rf "$CACHE/speech-unpacked"
+mkdir -p "$STAGE/companion"
+cp -a "$REPO/desktop/companion/upgrade_companion" "$REPO/desktop/companion/NOTICE" "$STAGE/companion/"
+find "$STAGE/companion" -name '__pycache__' -type d -prune -exec rm -rf {} +
 
 # --------------------------------------------------------------------------- #
 say "Launcher"
