@@ -88,7 +88,7 @@ dev = [
 [project.optional-dependencies]
 full = ["celery[redis]", "redis", "eventlet"]   # only needed in full mode
 dev  = ["pytest", "pytest-asyncio", "import-linter", "ruff"]
-live = ["sherpa-onnx>=1.12,<2", "numpy"]         # Live's offline speech (Whisper + a Piper voice)
+live = ["sherpa-onnx>=1.12,<2", "numpy", "sentencepiece>=0.2"]  # Live's offline speech: Whisper, the voices, the wake word
 
 [project.scripts]
 fagoon = "fagoon_cli.main:main"

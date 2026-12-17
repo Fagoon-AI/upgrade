@@ -58,11 +58,14 @@ class Settings:
 class Agent:
     def __init__(self, brain: Brain, computer: Computer | None, events: Events, *,
                  settings: Settings | None = None, context: tools.ToolContext | None = None,
-                 earlier: list[str] | None = None) -> None:
+                 earlier: list[str] | None = None, answers: list[tuple[str, str]] | None = None,
+                 intro: str = "") -> None:
         self.brain, self.computer, self.events = brain, computer, events
         self.settings = settings or Settings()
         self.context = context or tools.ToolContext()
-        self.earlier = earlier or []
+        self.earlier = earlier or []   # "request -> what came of it", for a model that can use it
+        self.answers = answers or []   # (question, answer) just given: what "and tomorrow?" refers to
+        self.intro = intro             # who the assistant is (profile.introduction)
 
     async def run(self, request: str) -> Outcome:
         started = time.perf_counter()
@@ -240,19 +243,24 @@ class Agent:
         if brain.small:
             question = screen is None or (not steps and prompt.is_question(request))
             reply = await brain.complete(
-                prompt.messages(request, screen, steps, limit=SCREEN_LIMIT_SMALL),
+                prompt.messages(request, screen, steps, limit=SCREEN_LIMIT_SMALL, intro=self.intro,
+                                answers=self.answers if question else None),
                 grammar=prompt.grammar(screen, limit=SCREEN_LIMIT_SMALL, only_say=question),
                 max_tokens=220 if question else 110,
             )
             commands = parse_reply(reply, limit=1)
         else:
-            shown = request if not self.earlier else request + "\n(Earlier: " + "; ".join(self.earlier[-3:]) + ")"
+            shown = request if not self.earlier else request + "\n(Earlier: " + "; ".join(self.earlier) + ")"
             reply = await brain.complete(
-                prompt.messages(shown, screen, steps, limit=SCREEN_LIMIT, tools=tools.describe(self.context), multi=True),
+                prompt.messages(shown, screen, steps, limit=SCREEN_LIMIT, tools=tools.describe(self.context), multi=True,
+                                intro=self.intro, answers=self.answers),
                 max_tokens=300,
             )
             commands = parse_reply(reply, limit=3)
-        logger.debug(f"Live: {brain.name} -> {reply.strip()!r}")
+        logger.debug(f"Live: {brain.name} -> {reply.strip()[:300]!r}")
+        if prompt.looks_broken(reply):
+            logger.warning(f"Live: {brain.name} answered with noise; nothing is done with it")
+            return []
         return [self._repair(c, screen) for c in commands]
 
     @staticmethod

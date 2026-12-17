@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from src.services.live import prompt
 from src.services.live.agent import Agent, Settings
 from src.services.live.instant import instant
 
@@ -185,3 +186,72 @@ def test_every_instant_task_really_needs_no_model():
     for task in TASKS:
         if task.instant:
             assert instant(task.request, None) is not None or task.request.lower().startswith(("press", "open the", "search"))
+
+
+# --- a model that lost the thread ---
+NOISE = 'say "()reon.LAlaughterILAalars.' + "LAlaughter" * 30 + "ILA" * 60 + '"'
+
+
+def test_noise_is_told_from_language():
+    assert prompt.looks_broken(NOISE)
+    assert prompt.looks_broken('say "' + "ha " * 80 + '"')
+    long_answer = ('say "The Seine runs through Paris for about thirteen kilometres, past the Louvre and Notre-Dame, '
+                   'before it turns north-west towards Rouen and reaches the sea at Le Havre, some 780 km from its source."')
+    assert not prompt.looks_broken(long_answer)
+    assert not prompt.looks_broken('say "巴黎是法国的首都，位于塞纳河畔，是欧洲最大的城市之一，以卢浮宫、埃菲尔铁塔和巴黎圣母院闻名于世，每年吸引数千万游客前来参观。"')
+    assert not prompt.looks_broken('press "Save"') and not prompt.looks_broken("")
+    # Fragments that do not repeat much, run together (seen from the 1.5B model).
+    assert prompt.looks_broken('say "../../../../laughterGroinkerALARalars高昂GrolaughterMerdeCreatorsannunciLowerCaseadesh@dynamicprayluetAlamclaimakens"')
+    assert not prompt.looks_broken('open "https://www.google.com/search?q=' + "long+query+" * 12 + '"')
+
+
+async def test_noise_from_the_model_is_neither_spoken_nor_done():
+    events = Recorder()
+    out = await Agent(Script(NOISE), None, events).run("what is the capital of Italy?")
+    assert out.ok is False and not [e for e in events.said if "laughter" in e]
+
+
+async def test_local_model_is_asked_again_on_a_clean_context_after_noise(monkeypatch):
+    from src.llms import local_engine
+    from src.services.live.brain import LocalBrain
+
+    replies, resets = [NOISE, 'say "Rome."'], []
+
+    async def chat(name, messages, **options):
+        return replies.pop(0)
+
+    async def forget(name):
+        resets.append(name)
+
+    monkeypatch.setattr(local_engine, "chat", chat)
+    monkeypatch.setattr(local_engine, "forget", forget)
+    assert await LocalBrain("qwen2.5:1.5b").complete([{"role": "user", "content": "hi"}]) == 'say "Rome."'
+    assert resets == ["qwen2.5:1.5b"]
+
+
+async def test_local_models_run_on_a_thread_of_their_own(monkeypatch):
+    """Not on a shared worker thread: other native code that ran there (speech
+    recognition) leaves the processor's AMX state changed, and llama.cpp then
+    computes noise (see src/llms/local_engine.py)."""
+    import threading
+
+    from src.llms import local_engine
+
+    where = []
+
+    def complete(model, messages, options):
+        where.append(threading.current_thread().name)
+        return "ok", {}
+
+    class Model:
+        def embed(self, text):
+            where.append(threading.current_thread().name)
+            return [0.0, 1.0]
+
+    monkeypatch.setattr(local_engine, "_complete", complete)
+    monkeypatch.setattr(local_engine, "_get", lambda model: (Model(), threading.Lock()))
+    await asyncio.to_thread(lambda: None)  # the shared pool exists and has a free thread
+    assert await local_engine.chat("m", []) == "ok"
+    assert (await local_engine.chat_with_usage("m", []))[0] == "ok"
+    assert await local_engine.embed("m", "text") == [0.0, 1.0]
+    assert len(where) == 3 and len(set(where)) == 1 and where[0].startswith("local-llm")

@@ -14,12 +14,16 @@ import asyncio
 import sys
 import time
 
+from src.services.live import profile
 from src.services.live.agent import Agent
 from src.services.live.brain import brain_for
 from src.services.live.instant import instant
 
 from .sim import SimDesktop
 from .tasks import TASKS, Task
+
+# What every request starts with for a user who kept the defaults.
+INTRO = profile.introduction(dict(profile.DEFAULT))
 
 
 class Recorder:
@@ -41,7 +45,7 @@ class Recorder:
 async def run_task(task: Task, brain) -> tuple[bool, SimDesktop, Recorder, object]:
     desk, events = SimDesktop(), Recorder()
     task.setup(desk)
-    outcome = await Agent(brain, desk, events).run(task.request)
+    outcome = await Agent(brain, desk, events, intro=INTRO).run(task.request)
     try:
         ok = bool(task.check(desk, events.said))
     except AttributeError:  # the window the check looks at is gone
@@ -66,7 +70,7 @@ async def main() -> int:
         if args.only and args.only.lower() not in task.request.lower():
             continue
         started = time.perf_counter()
-        ok, desk, events, outcome = await run_task(task, brain)
+        ok, _desk, events, outcome = await run_task(task, brain)
         took = time.perf_counter() - started
         group = "no model" if task.instant else task.kind
         groups.setdefault(group, []).append(ok)

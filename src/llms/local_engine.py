@@ -26,6 +26,7 @@ with GGML_BACKEND_DL, which the desktop build bundles).
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import ctypes
 import functools
 import json
@@ -47,6 +48,19 @@ _backends_loaded = False
 _models: dict[str, Any] = {}
 _load_locks: dict[str, threading.Lock] = {}
 _run_locks: dict[str, threading.Lock] = {}
+# One model runs at a time. Each uses every core, so two at once take far
+# longer than one after the other (a 1.6 s answer took 28 s next to another
+# model's generation), and nothing else may touch a model's context meanwhile.
+_RUN = threading.Lock()
+# Models run on threads of their own, never on a shared worker thread.
+# llama.cpp sets up the processor's AMX matrix registers once per thread and
+# relies on them staying set; other native code (ONNX Runtime, which the
+# speech models use) resets them when it runs. A model run on a thread that
+# speech recognition used in between then computes noise: on an AMX machine
+# (recent Xeons) Live answered "%" and strings of fragments until this was
+# found. The same goes for any library that uses AMX; a thread of its own is
+# what keeps the model's results right.
+_worker = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="local-llm")
 _GGML_TYPE_Q8_0 = 8
 _THINK = re.compile(r"^\s*<think>.*?</think>\s*", re.DOTALL)
 
@@ -200,8 +214,23 @@ def _get(model: str):
             llm.chat_handler = _chat_handler(llm, entry["template_kwargs"])
         logger.info(f"Local models: {key} loaded in {time.perf_counter() - started:.1f}s")
         with _lock:
-            _models[key], _run_locks[key] = llm, threading.Lock()
+            _models[key], _run_locks[key] = llm, _RUN
         return llm, _run_locks[key]
+
+
+def reset(model: str) -> None:
+    """Forget what a model has read, so that its next answer starts from a
+    clean context. For a caller that got an answer it cannot explain."""
+    llm, lock = _get(model)
+    with lock:
+        llm.reset()
+        clear = getattr(llm._ctx, "kv_cache_clear", None) or getattr(llm._ctx, "memory_clear", None)
+        if clear is not None:
+            try:
+                clear()
+            except Exception as e:  # noqa: BLE001 - reset() alone already drops the prompt
+                logger.debug(f"Local models: context not cleared ({e})")
+    logger.warning(f"Local models: {_key(model)} was reset")
 
 
 def preload() -> None:
@@ -371,16 +400,26 @@ def _complete(model: str, messages: list[dict[str, Any]], options: dict[str, Any
     return text, {"input_tokens": usage.get("prompt_tokens", 0), "output_tokens": usage.get("completion_tokens", 0)}
 
 
+async def _on_worker(work: Any, *args: Any) -> Any:
+    """Run model work on the engine's own thread (see _worker)."""
+    return await asyncio.get_running_loop().run_in_executor(_worker, work, *args)
+
+
 async def chat(model: str, messages: list[dict[str, Any]], **options: Any) -> str:
     """The model's answer. Options: temperature, top_p, max_tokens, response_format
     ({"type": "json_object"}, optionally with a JSON "schema" the answer must follow)
     and grammar (GBNF text the answer must follow)."""
-    return (await asyncio.to_thread(_complete, model, messages, options))[0]
+    return (await _on_worker(_complete, model, messages, options))[0]
 
 
 async def chat_with_usage(model: str, messages: list[dict[str, Any]], **options: Any) -> tuple[str, dict[str, int]]:
     """Like chat(), plus {"input_tokens", "output_tokens"}."""
-    return await asyncio.to_thread(_complete, model, messages, options)
+    return await _on_worker(_complete, model, messages, options)
+
+
+async def forget(model: str) -> None:
+    """reset(), from async code."""
+    await _on_worker(reset, model)
 
 
 async def chat_stream(model: str, messages: list[dict[str, Any]], **options: Any) -> AsyncGenerator[str, None]:
@@ -441,4 +480,4 @@ async def embed(model: str, text: str) -> list[float]:
             vector = [sum(col) / n for col in zip(*vector)]
         return [float(x) for x in vector]
 
-    return await asyncio.to_thread(run)
+    return await _on_worker(run)

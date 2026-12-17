@@ -5,14 +5,25 @@ from __future__ import annotations
 import asyncio
 import hmac
 import json
+from typing import Annotated, Any
 from urllib.parse import urlparse
 
 import jwt
-from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    APIRouter,
+    Body,
+    HTTPException,
+    Request,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from loguru import logger
 
 from src.core.settings import system_setting
-from src.services.live.hub import Client, companion_secret, hub_for
+from src.services.live import profile as profiles
+from src.services.live import speech
+from src.services.live.hub import Client, Hub, companion_secret, hub_for
 from src.services.live.protocol import ROLES, VERSION
 
 router = APIRouter()
@@ -45,12 +56,61 @@ def _origin_allowed(origin: str | None) -> bool:
     return origin.rstrip("/") in allowed
 
 
+SAMPLE_MAX = 200  # characters of a voice sample
+
+
+def _hub(request: Request) -> Hub:
+    """The session of whoever is asking. The sign-in itself is the middleware's work."""
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Sign in first.")
+    return hub_for(str(user_id), request.app.state)
+
+
 @router.get("/status", operation_id="live_status")
 async def live_status(request: Request) -> dict:
     """Whether offline speech is installed and a computer is connected."""
-    hub = hub_for(getattr(request.state, "user_id", None), request.app.state)
-    info = hub.describe()
-    return {"speech": info["speech"], "computer": info["computer"], "model": info["model"], "version": VERSION}
+    info = _hub(request).describe()
+    return {"speech": info["speech"], "computer": info["computer"], "model": info["model"], "version": VERSION,
+            "profile": info["profile"], "listening": info["listening"]}
+
+
+@router.get("/profile", operation_id="live_profile")
+async def live_profile(request: Request) -> dict:
+    """Who the assistant is: its name, voice and manner (see services/live/protocol.py)."""
+    return _hub(request).profile
+
+
+@router.put("/profile", operation_id="live_profile_update")
+async def live_profile_update(request: Request, changes: Annotated[dict[str, Any], Body()]) -> dict:
+    """Change any part of the profile; every connected client is told."""
+    try:
+        return await _hub(request).set_profile(changes)
+    except profiles.ProfileError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+
+
+@router.get("/voices", operation_id="live_voices")
+async def live_voices(request: Request) -> list[dict]:
+    """The voices installed on this Upgrade."""
+    _hub(request)
+    return speech.voices()
+
+
+@router.post("/voices/{voice_id}/sample", operation_id="live_voice_sample")
+async def live_voice_sample(request: Request, voice_id: str,
+                            body: Annotated[dict[str, Any] | None, Body()] = None) -> Response:
+    """A short recording of a voice (audio/wav), to choose one by ear."""
+    hub = _hub(request)
+    if voice_id not in [v["id"] for v in speech.voices()]:
+        raise HTTPException(status_code=404, detail="That voice is not installed.")
+    text = " ".join(str((body or {}).get("text") or "").split())[:SAMPLE_MAX]
+    try:
+        pcm, rate = await speech.speak(text or f"Hello, I'm {hub.profile['assistant']}.", voice_id)
+    except Exception as e:
+        logger.warning(f"Live: no voice sample: {e}")
+        raise HTTPException(status_code=503, detail="That voice could not be played.") from e
+    return Response(content=speech.wav(pcm, rate), media_type="audio/wav")
 
 
 @router.websocket("/session")

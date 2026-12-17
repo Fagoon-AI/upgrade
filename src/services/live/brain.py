@@ -33,7 +33,16 @@ class LocalBrain:
         self.name = name
 
     async def complete(self, messages: list[dict[str, str]], *, grammar: str | None = None, max_tokens: int = 160) -> str:
-        return await local_engine.chat(self.name, messages, temperature=0.0, max_tokens=max_tokens, grammar=grammar)
+        from .prompt import looks_broken
+
+        reply = await local_engine.chat(self.name, messages, temperature=0.0, max_tokens=max_tokens, grammar=grammar)
+        if looks_broken(reply):
+            # Seen once on a slow start: noise where a sentence should be. A
+            # clean context gives the answer; the agent refuses a second noise.
+            logger.warning(f"Live: {self.name} answered with noise; asking again on a clean context")
+            await local_engine.forget(self.name)
+            reply = await local_engine.chat(self.name, messages, temperature=0.0, max_tokens=max_tokens, grammar=grammar)
+        return reply
 
 
 class ProviderBrain:
@@ -88,14 +97,15 @@ async def brain_for(model: dict[str, str] | None, user_id: str | None) -> Brain:
     return ProviderBrain(provider, name, api_key)
 
 
-async def warm(brain: Brain) -> None:
+async def warm(brain: Brain, intro: str = "") -> None:
     """Run the fixed part of the prompt through a local model once, so the
-    first request does not wait for it."""
+    first request does not wait for it. `intro` must be the one requests use
+    (it opens the prompt): with another, nothing of this is reused."""
     if not brain.small:
         return
     from . import prompt
 
     try:
-        await brain.complete(prompt.messages("hello", None, []), grammar=prompt.grammar(None), max_tokens=1)
+        await brain.complete(prompt.messages("hello", None, [], intro=intro), grammar=prompt.grammar(None), max_tokens=1)
     except Exception as e:  # noqa: BLE001 - warming is only a head start
         logger.info(f"Live: could not warm {brain.name}: {e}")

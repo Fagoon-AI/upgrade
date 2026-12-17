@@ -101,19 +101,54 @@ def is_question(request: str) -> bool:
     return bool(QUESTION.match(text)) and not _NOT_QUESTION.search(text)
 
 
+NO_WINDOW = "none (no computer is connected: you can only answer with say)"
+
+
 def messages(request: str, screen: Screen | None, steps: list[str], *, limit: int = 60,
-             tools: str = "", multi: bool = False) -> list[dict[str, str]]:
-    system = SYSTEM + (TOOLS_INTRO + tools if tools else "") + (MULTI if multi else "")
+             tools: str = "", multi: bool = False, intro: str = "",
+             answers: list[tuple[str, str]] | None = None) -> list[dict[str, str]]:
+    """The conversation for one turn. `intro` says who the assistant is;
+    `answers` are the questions it just answered, so that a follow-up ("and
+    tomorrow?") has something to refer to."""
+    # The introduction goes last: a small model follows the rules less well
+    # when they do not open its instructions (three fewer of the twenty
+    # computer tasks, measured), and the fixed part stays first, where the
+    # model keeps it read between requests whoever the assistant is.
+    system = SYSTEM + (TOOLS_INTRO + tools if tools else "") + (MULTI if multi else "") + ("\n\n" + intro if intro else "")
     out = [{"role": "system", "content": system}]
     for user, assistant in SHOTS:
         out += [{"role": "user", "content": user}, {"role": "assistant", "content": assistant}]
+    for question, answer in (answers or [])[-3:]:
+        out += [{"role": "user", "content": _turn(question, NO_WINDOW, ["(none)"], [])},
+                {"role": "assistant", "content": f"say {quote(answer[:300])}"}]
     if screen is None:
-        view = "Window: none (no computer is connected: you can only answer with say)\nControls:\n(none)"
+        view = f"Window: {NO_WINDOW}\nControls:\n(none)"
     else:
         view = screen.render(limit)
     done = "Steps done: none" if not steps else "Steps done:\n" + "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))
     out.append({"role": "user", "content": f"Request: {request}\n{view}\n{done}"})
     return out
+
+
+def looks_broken(reply: str) -> bool:
+    """Whether a reply is noise rather than language, as a model writes when
+    its context or its arithmetic went wrong: the same fragments over and
+    over, or one endless "word". Such a reply must not be read out or carried out."""
+    text = reply.strip()
+    if len(text) < 80:
+        return False
+    import zlib
+
+    raw = text.encode("utf-8")
+    # Ordinary sentences of this length compress to half their size or so;
+    # a loop of fragments to a small fraction of it.
+    if len(raw) >= 120 and len(zlib.compress(raw, 9)) < 0.22 * len(raw):
+        return True
+    # Something to say, in a script that puts spaces between words, has no
+    # word of fifty letters. (A command may carry a long web address.)
+    if text.startswith("say ") and sum(c.isascii() for c in text) > 0.7 * len(text):
+        return max(len(word) for word in text.split()) > 50
+    return False
 
 
 def _literal(text: str) -> str:
