@@ -197,9 +197,17 @@ async def lifespan(app: FastAPI):
     from src.llms import local_engine
     local_engine.preload()
 
+    # Agents linked to WhatsApp keep answering after a restart
+    from src.api.v1.routers import whatsapp
+    asyncio.create_task(whatsapp.restore_sessions(app))
+
     yield
 
     logger.info("Application shutting down...")
+    try:
+        await whatsapp.shutdown()
+    except Exception as e:
+        logger.error("Error stopping the WhatsApp gateway: {}", e)
     try:
         await rt.shutdown()
         logger.info("Runtime shut down successfully.")

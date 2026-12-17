@@ -197,6 +197,9 @@ class Settings(BaseSettings):
     EVOLUTION_API_KEY: Optional[str] = None
     EVOLUTION_API_URL: Optional[str] = None
     WEBHOOK_URL: Optional[str] = None
+    # The WhatsApp gateway proves itself with a token when it calls the webhook.
+    # Turn off only for a gateway whose webhook address cannot be re-registered.
+    WHATSAPP_WEBHOOK_TOKEN_REQUIRED: bool = True
 
     # ==================== WORKFLOW: DATABASE TUNING ====================
     DB_POOL_SIZE: int = 20

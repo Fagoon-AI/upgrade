@@ -1,0 +1,19 @@
+{
+  "name": "upgrade-whatsapp-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Upgrade's built-in WhatsApp gateway: links a WhatsApp account by QR code and relays messages to the backend",
+  "type": "module",
+  "license": "Apache-2.0",
+  "main": "bridge.mjs",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node bridge.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "baileys": "7.2.3",
+    "https-proxy-agent": "9.1.0",
+    "qrcode": "1.5.4"
+  }
+}

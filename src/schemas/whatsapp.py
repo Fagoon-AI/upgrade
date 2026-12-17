@@ -11,7 +11,8 @@ class StartWhatsAppSessionRequest(BaseModel):
 class WhatsAppSessionStatusResponse(BaseModel):
     state: str = Field(..., description="idle, initializing, qr_ready, connecting, connected, disconnected")
     phone_number: Optional[str] = Field(None, description="The connected WhatsApp phone number")
-    session_id: Optional[str] = Field(None, description="The internal Evolution API instance name")
+    session_id: Optional[str] = Field(None, description="What the page opens its WebSocket with: the agent's id and a short-lived ticket")
+    qr_base64: Optional[str] = Field(None, description="The QR code to scan, as a data: URL, when one is ready")
 
 # ==========================================
 # EVOLUTION API WEBHOOK INCOMING SCHEMAS

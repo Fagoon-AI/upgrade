@@ -1,19 +1,32 @@
 import uuid
-from typing import Any
+from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, Request, WebSocket, WebSocketDisconnect, BackgroundTasks, HTTPException, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, Request, WebSocket, WebSocketDisconnect, BackgroundTasks, status
 from sqlalchemy import select, update
 from loguru import logger
 
-# Import the schemas and services we built earlier
-from src.schemas.whatsapp import StartWhatsAppSessionRequest, WhatsAppSessionStatusResponse, EvolutionWebhookPayload
-from src.services.deployment.evolution_api import EvolutionAPIService, ws_manager
+from src.schemas.whatsapp import StartWhatsAppSessionRequest, WhatsAppSessionStatusResponse
+from src.services.deployment.evolution_api import (
+    WEBHOOK_TOKEN_HEADER,
+    EvolutionAPIService,
+    GatewayError,
+    instance_name,
+    valid_watch_ticket,
+    valid_webhook_token,
+    watch_ticket,
+    ws_manager,
+)
 from src.models.sql.models import WhatsAppSession
 from src.services.nosql.postgres_services import PostgresServices
+from src.utils.upgrade_auth.app_error import AppError
 
 whatsapp_router = APIRouter(tags=["WhatsApp Deployment"])
 evolution_service = EvolutionAPIService()
+
+GATEWAY_STATES = {"open": "connected", "connecting": "connecting", "close": "disconnected"}
+ADMIN_ROLES = ("admin", "superadmin")
+NOT_ALLOWED = 4403  # WebSocket close code: this page may not watch this agent
+
 
 def _ensure_base64_prefix(qr_str: str) -> str:
     if not qr_str:
@@ -21,6 +34,55 @@ def _ensure_base64_prefix(qr_str: str) -> str:
     if not qr_str.startswith("data:image"):
         return f"data:image/png;base64,{qr_str}"
     return qr_str
+
+
+def _qr_from(data_dict: dict, payload_dict: Optional[dict] = None) -> Optional[str]:
+    """The QR picture from the shapes the gateway reports one in."""
+    payload_dict = payload_dict or {}
+    qr_val = data_dict.get("qrcode") or payload_dict.get("qrcode")
+    if isinstance(qr_val, dict):
+        qr_val = qr_val.get("base64")
+    if not isinstance(qr_val, str) or not qr_val:
+        qr_val = data_dict.get("base64") or payload_dict.get("base64")
+    return _ensure_base64_prefix(qr_val) if isinstance(qr_val, str) and qr_val else None
+
+
+def _local_base(request: Request) -> str:
+    """This backend's own address on this machine, for the built-in gateway
+    (which runs here too) to send its events to."""
+    server = request.scope.get("server") or ("127.0.0.1", 8000)
+    return f"http://127.0.0.1:{server[1] or 8000}"
+
+
+async def _owned_agent(request: Request, agent_id: str):
+    """The agent, if the signed-in user may deploy it."""
+    user = getattr(request.state, "user", None)
+    if not user:
+        raise AppError("Sign in to deploy an agent.", status_code=status.HTTP_401_UNAUTHORIZED)
+    try:
+        agent_uuid = uuid.UUID(agent_id)
+    except ValueError:
+        raise AppError("Agent not found.", status_code=status.HTTP_404_NOT_FOUND)
+    async with request.app.state.postgres_manager.get_session() as db_session:
+        agent = await PostgresServices(db_session).get_agent_by_id(agent_uuid)
+    if not agent:
+        raise AppError("Agent not found.", status_code=status.HTTP_404_NOT_FOUND)
+    if str(agent.user_id) != str(user.id) and getattr(user, "role", "") not in ADMIN_ROLES:
+        raise AppError("This agent belongs to someone else.", status_code=status.HTTP_403_FORBIDDEN)
+    return agent
+
+
+async def _save_state(app, agent_id: str, **values) -> None:
+    async with app.state.postgres_manager.get_session() as db_session:
+        try:
+            await db_session.execute(
+                update(WhatsAppSession).where(WhatsAppSession.agent_id == uuid.UUID(agent_id)).values(**values)
+            )
+            await db_session.commit()
+        except Exception as e:
+            logger.error(f"Failed to update WhatsAppSession state: {e}")
+            await db_session.rollback()
+
 
 # ==========================================
 # REST ENDPOINTS FOR THE FRONTEND
@@ -31,100 +93,146 @@ async def start_session(
     request_data: StartWhatsAppSessionRequest,
     request: Request,
 ):
-    """Starts a new WhatsApp Web session and triggers QR generation."""
+    """Starts linking a WhatsApp account to the agent and returns the QR code to scan."""
+    agent_id = request_data.agent_id
+    agent = await _owned_agent(request, agent_id)
+
+    async with request.app.state.postgres_manager.get_session() as db_session:
+        try:
+            result = await db_session.execute(
+                select(WhatsAppSession).where(WhatsAppSession.agent_id == uuid.UUID(agent_id))
+            )
+            existing_session = result.scalars().first()
+            # The agent's owner is the session's user, to satisfy the foreign key
+            if existing_session:
+                existing_session.state = "initializing"
+                existing_session.user_id = agent.user_id
+                existing_session.session_id = f"{agent_id}"
+            else:
+                db_session.add(WhatsAppSession(
+                    agent_id=uuid.UUID(agent_id),
+                    user_id=agent.user_id,
+                    session_id=f"{agent_id}",
+                    state="initializing"
+                ))
+            await db_session.commit()
+        except Exception as e:
+            logger.error(f"Failed to save WhatsAppSession: {e}")
+            await db_session.rollback()
+            raise AppError("Database error when creating session.", status_code=500)
+
+    ws_manager.forget(agent_id)  # a new attempt: the last one's QR code is void
     try:
-        agent_id = request_data.agent_id
-        
-        # Ensure agent exists and is valid
-        async with request.app.state.postgres_manager.get_session() as db_session:
-            pg_services = PostgresServices(db_session)
-            agent = await pg_services.get_agent_by_id(uuid.UUID(agent_id))
-            if not agent:
-                raise HTTPException(status_code=404, detail="Agent not found.")
-                
-            try:
-                session_query = select(WhatsAppSession).where(WhatsAppSession.agent_id == uuid.UUID(agent_id))
-                result = await db_session.execute(session_query)
-                existing_session = result.scalars().first()
-                
-                # Use the agent's owner as the user_id for the session to prevent foreign key errors
-                agent_owner_id = agent.user_id
-                
-                if existing_session:
-                    existing_session.state = "initializing"
-                    existing_session.user_id = agent_owner_id
-                    existing_session.session_id = f"{agent_id}"
-                else:
-                    new_session = WhatsAppSession(
-                        agent_id=uuid.UUID(agent_id),
-                        user_id=agent_owner_id,
-                        session_id=f"{agent_id}",
-                        state="initializing"
-                    )
-                    db_session.add(new_session)
-                    
-                await db_session.commit()
-            except Exception as e:
-                logger.error(f"Failed to save WhatsAppSession: {e}")
-                await db_session.rollback()
-                raise HTTPException(status_code=500, detail="Database error when creating session.")
-        
-        # 1. Tell the Docker container to create the instance and start once
-        connect_response = await evolution_service.create_instance(agent_id)
-        logger.info(f"Connect Response from Evolution: {connect_response}")
-        
-        # Check if Evolution returned the QR code immediately in the response
-        if connect_response and "base64" in connect_response:
-            qr_base64 = connect_response["base64"]
-            qr_base64 = _ensure_base64_prefix(qr_base64)
-            await ws_manager.send_event(agent_id, "qr", {"qr_base64": qr_base64})
-            logger.info(f"Pushed synchronous QR code to WebSocket for {agent_id}!")
-        
-        # We will rely entirely on the Webhook to catch the QR code when it finishes!
-        return WhatsAppSessionStatusResponse(
-            state="qr_ready",
-            session_id=f"{agent_id}"
+        connect_response = await evolution_service.create_instance(agent_id, local_base=_local_base(request))
+    except GatewayError as e:
+        # Say what is wrong. This used to answer "QR ready" whatever happened,
+        # and the page then waited for a code that was never coming.
+        await _save_state(request.app, agent_id, state="disconnected")
+        raise AppError(f"WhatsApp could not be started: {e}", status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    # The page connects its WebSocket only after this answer, so the code goes
+    # in the answer as well as to the socket (which keeps it for late joiners).
+    qr_base64 = _qr_from(connect_response)
+    gateway_state = (connect_response.get("instance") or {}).get("state")
+    if qr_base64:
+        state = "qr_ready"
+        await ws_manager.send_event(agent_id, "qr", {"qr_base64": qr_base64})
+    else:
+        state = GATEWAY_STATES.get(gateway_state, "connecting")
+        await ws_manager.send_event(agent_id, "status", {"state": state})
+    await _save_state(request.app, agent_id, state=state)
+
+    return WhatsAppSessionStatusResponse(
+        state=state,
+        # What the page opens its WebSocket with: the agent, and proof that it asked.
+        session_id=f"{agent_id}.{watch_ticket(agent_id)}",
+        qr_base64=qr_base64,
+    )
+
+
+@whatsapp_router.get("/{agent_id}/status", response_model=WhatsAppSessionStatusResponse)
+async def session_status(agent_id: str, request: Request):
+    """Whether the agent has a WhatsApp account linked right now."""
+    await _owned_agent(request, agent_id)
+    async with request.app.state.postgres_manager.get_session() as db_session:
+        result = await db_session.execute(
+            select(WhatsAppSession).where(WhatsAppSession.agent_id == uuid.UUID(agent_id))
         )
-    except Exception as e:
-        logger.error(f"START SESSION FATAL CRASH: {e}", exc_info=True)
-        raise e
+        session = result.scalars().first()
+    if not session:
+        return WhatsAppSessionStatusResponse(state="idle")
+    state = session.state
+    if state == "connected":
+        # The saved state can be stale (unlinked from the phone while the app was off).
+        gateway_state = await evolution_service.connection_state(agent_id)
+        state = GATEWAY_STATES.get(gateway_state, "disconnected")
+        if state != session.state:
+            await _save_state(request.app, agent_id, state=state)
+    return WhatsAppSessionStatusResponse(
+        state=state,
+        phone_number=session.phone_number if state == "connected" else None,
+        session_id=f"{agent_id}.{watch_ticket(agent_id)}",
+        qr_base64=ws_manager.latest_qr(agent_id) if state in ("qr_ready", "connecting") else None,
+    )
+
 
 @whatsapp_router.delete("/{agent_id}")
 async def stop_session(agent_id: str, request: Request):
     """Destroys the session and logs the agent out of WhatsApp."""
-    success = await evolution_service.delete_instance(agent_id)
+    await _owned_agent(request, agent_id)
+    try:
+        success = await evolution_service.delete_instance(agent_id)
+    except GatewayError as e:
+        raise AppError(f"WhatsApp could not be disconnected: {e}", status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
     if not success:
-        raise HTTPException(status_code=500, detail="Failed to destroy session")
-    
-    async with request.app.state.postgres_manager.get_session() as db_session:
-        try:
-            stmt = update(WhatsAppSession).where(WhatsAppSession.agent_id == uuid.UUID(agent_id)).values(state="disconnected")
-            await db_session.execute(stmt)
-            await db_session.commit()
-        except Exception as e:
-            logger.error(f"Failed to update WhatsAppSession state on delete: {e}")
-            await db_session.rollback()
-    
+        raise AppError("Failed to destroy session", status_code=500)
+
+    await _save_state(request.app, agent_id, state="disconnected", phone_number=None)
+    await ws_manager.send_event(agent_id, "status", {"state": "disconnected"})
+    ws_manager.forget(agent_id)
     return {"status": "success", "message": "WhatsApp connection terminated."}
 
 # ==========================================
 # WEBSOCKET FOR LIVE QR STREAMING
 # ==========================================
 
-@whatsapp_router.websocket("/ws/{agent_id}")
-async def websocket_session_relay(websocket: WebSocket, agent_id: str):
-    """Frontend connects here to see the QR code pop up instantly."""
+@whatsapp_router.websocket("/ws/{session_id}")
+async def websocket_session_relay(websocket: WebSocket, session_id: str):
+    """The page connects here, with the session_id it got from /start, to see
+    the QR code and the connection status as they change."""
+    agent_id, _, ticket = session_id.partition(".")
+    if not valid_watch_ticket(agent_id, ticket):
+        await websocket.accept()
+        await websocket.close(code=NOT_ALLOWED)
+        return
     await ws_manager.connect(websocket, agent_id)
     try:
         while True:
             # Keep connection alive
             await websocket.receive_text()
     except WebSocketDisconnect:
-        ws_manager.disconnect(agent_id)
+        ws_manager.disconnect(agent_id, websocket)
 
 # ==========================================
 # WEBHOOK RECEIVER (THE "GOD" ENDPOINT)
 # ==========================================
+
+_conversations = None  # which conversation each WhatsApp contact is in
+
+
+def _conversation_cache(app_state: Any):
+    """One cache for the life of the app. A new one used to be made for every
+    message, so every message started a new conversation and the agent
+    remembered nothing of the chat."""
+    global _conversations
+    shared = getattr(app_state, "cache", None)
+    if shared is not None:
+        return shared
+    if _conversations is None:
+        from src.services.cache.memory_cache import MemoryCache
+        _conversations = MemoryCache()
+    return _conversations
+
 
 async def process_whatsapp_message(agent_id: str, remote_jid: str, text: str, app_state: Any, sender: str = None):
     try:
@@ -136,7 +244,9 @@ async def process_whatsapp_message(agent_id: str, remote_jid: str, text: str, ap
         vector_store = app_state.vector_store
         
         # We need to map remote_jid to a history_id.
-        webhook_gateway = WebhookGatewayService(agent_manager, chat_service, queue=app_state.queue)
+        webhook_gateway = WebhookGatewayService(
+            agent_manager, chat_service, cache_client=_conversation_cache(app_state), queue=app_state.queue
+        )
         history_id = await webhook_gateway._get_or_create_history_id("whatsapp", agent_id, remote_jid)
         
         agent = await agent_manager.get_agent(agent_id)
@@ -176,30 +286,37 @@ async def evolution_webhook(
     background_tasks: BackgroundTasks,
     event_path: str = None  # Add this so FastAPI doesn't crash if it's missing
 ):
-    """Evolution API Docker container sends ALL updates to this exact URL."""
-    
+    """The WhatsApp gateway sends every update for an instance to this URL."""
+    # This address takes no sign-in, so the caller proves it is the gateway
+    # with the token the address was registered with. Without that, anyone who
+    # can reach the backend could post "messages" for the agent to answer.
+    token = request.headers.get(WEBHOOK_TOKEN_HEADER) or request.query_params.get("token")
+    if _webhook_token_required() and not valid_webhook_token(instance_name, token):
+        raise AppError("Not the WhatsApp gateway.", status_code=status.HTTP_403_FORBIDDEN)
+
     # 1. Clean the ID safely
     agent_id = instance_name[6:] if instance_name.startswith("agent-") else instance_name
-    
-    event_type = payload.get("event")
-    data = payload.get("data", {})
-    
-    logger.info(f"Evolution Webhook Triggered: {event_type} for Agent {agent_id} | Payload: {payload}")
+    try:
+        uuid.UUID(agent_id)
+    except ValueError:
+        return {"status": "ignored"}
 
-    def extract_qr(data_dict, payload_dict):
-        qr_val = data_dict.get("qrcode") or payload_dict.get("qrcode")
-        if isinstance(qr_val, dict):
-            return qr_val.get("base64") or qr_val.get("qrcode")
-        if isinstance(qr_val, str):
-            return qr_val
-        return data_dict.get("base64") or payload_dict.get("base64")
+    event_type = payload.get("event")
+    data = payload.get("data") or {}
+    if not isinstance(data, dict):
+        data = {}
+
+    # Not the payload itself: it holds people's messages and phone numbers.
+    logger.info(f"WhatsApp webhook: {event_type} for agent {agent_id}")
+
+    extract_qr = _qr_from
 
     # 1. Handle explicit live QR Code Updates
     if event_type in ["qrcode.updated", "QRCODE_UPDATED", "qrcode", "qr"]:
         qr_base64 = extract_qr(data, payload)
         if qr_base64:
-            qr_base64 = _ensure_base64_prefix(qr_base64)
             await ws_manager.send_event(agent_id, "qr", {"qr_base64": qr_base64})
+            await _save_state(request.app, agent_id, state="qr_ready")
             logger.info(f"Successfully pushed rotated QR code to WebSocket for {agent_id}!")
 
     # 2. Handle Connection Status (And catch embedded QR codes!)
@@ -210,42 +327,36 @@ async def evolution_webhook(
         embedded_qr = extract_qr(data, payload)
         
         if embedded_qr and state in ["connecting", "qr", "qrcode", None]:
-            embedded_qr = _ensure_base64_prefix(embedded_qr)
             await ws_manager.send_event(agent_id, "qr", {"qr_base64": embedded_qr})
             logger.info(f"Extracted embedded QR code from connection update for {agent_id}!")
         
         state_map = {"connecting": "connecting", "open": "connected", "close": "disconnected"}
         mapped_state = state_map.get(state, "disconnected")
 
-        # update DB
-        async with request.app.state.postgres_manager.get_session() as db_session:
-            try:
-                update_values = {"state": mapped_state}
-                if mapped_state == "connected":
-                    sender = payload.get("sender")
-                    if sender and "@" in sender:
-                        update_values["phone_number"] = sender.split("@")[0]
+        update_values = {"state": mapped_state}
+        status_event = {"state": mapped_state}
+        if mapped_state == "connected":
+            sender = payload.get("sender")
+            if sender and "@" in sender:
+                # "919876543210:7@s.whatsapp.net" names one device of the account
+                update_values["phone_number"] = status_event["phone_number"] = sender.split("@")[0].split(":")[0]
+        elif mapped_state == "connecting" and ws_manager.latest_qr(agent_id):
+            update_values = {}  # the page is showing a code; "connecting" is not news
+        if update_values:
+            await _save_state(request.app, agent_id, **update_values)
 
-                stmt = update(WhatsAppSession).where(WhatsAppSession.agent_id == uuid.UUID(agent_id)).values(**update_values)
-                await db_session.execute(stmt)
-                await db_session.commit()
-            except Exception as e:
-                logger.error(f"Failed to update WhatsAppSession state: {e}")
-                await db_session.rollback()
-
-        await ws_manager.send_event(agent_id, "status", {"state": mapped_state})
+        await ws_manager.send_event(agent_id, "status", status_event)
 
     # 3. Handle Messages
     elif event_type in ["messages.upsert", "MESSAGES_UPSERT"]:
-        messages = data.get("messages", [])
-        if not messages:
-            messages = payload.get("data", {}).get("messages", [])
-
-        if not messages and isinstance(data, dict) and "message" in data and "key" in data:
+        messages = data.get("messages") or []
+        if not messages and "message" in data and "key" in data:
             messages = [data]
 
         for msg in messages:
-            key = msg.get("key", {})
+            if not isinstance(msg, dict):
+                continue
+            key = msg.get("key") or {}
             if key.get("fromMe"):
                 continue # Ignore our own messages
                 
@@ -253,10 +364,10 @@ async def evolution_webhook(
             if not remote_jid or "@g.us" in remote_jid:
                 continue # Ignore groups for now, or handle as needed
                 
-            msg_content = msg.get("message", {})
+            msg_content = msg.get("message") or {}
             
             # Extract text
-            text = msg_content.get("conversation") or msg_content.get("extendedTextMessage", {}).get("text")
+            text = msg_content.get("conversation") or (msg_content.get("extendedTextMessage") or {}).get("text")
             if not text:
                 continue
                 
@@ -273,3 +384,45 @@ async def evolution_webhook(
             )
 
     return {"status": "received"}
+
+
+def _webhook_token_required() -> bool:
+    from src.core.settings import system_setting
+
+    return bool(getattr(system_setting, "WHATSAPP_WEBHOOK_TOKEN_REQUIRED", True))
+
+
+# ==========================================
+# STARTUP AND SHUTDOWN
+# ==========================================
+
+async def restore_sessions(app) -> None:
+    """After a restart, agents that were linked keep answering: the gateway is
+    brought up (the built-in one reconnects its saved accounts by itself) and
+    told where to send events."""
+    try:
+        async with app.state.postgres_manager.get_session() as db_session:
+            result = await db_session.execute(
+                select(WhatsAppSession.agent_id).where(WhatsAppSession.state == "connected")
+            )
+            agent_ids = [str(agent_id) for agent_id in result.scalars().all()]
+    except Exception as e:
+        logger.info(f"WhatsApp sessions were not restored: {e}")
+        return
+    for agent_id in agent_ids:
+        try:
+            if evolution_service.builtin:
+                # Its saved address for this backend is kept: it is this machine.
+                await evolution_service.connection_state(agent_id)
+            else:
+                await evolution_service.set_webhook(agent_id)
+        except GatewayError as e:
+            logger.warning(f"WhatsApp for agent {agent_id} was not restored: {e}")
+    if agent_ids:
+        logger.info(f"WhatsApp: {len(agent_ids)} linked agent(s) restored")
+
+
+async def shutdown() -> None:
+    from src.services.deployment.whatsapp_bridge import bridge
+
+    await bridge.stop()
