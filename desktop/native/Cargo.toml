@@ -1,0 +1,64 @@
+[package]
+name = "upgrade-native"
+version = "0.2.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Upgrade's native Windows program: the desktop launcher and the Live companion in one binary"
+publish = false
+build = "build.rs"
+
+[lib]
+name = "upgrade_native"
+path = "src/lib.rs"
+
+[[bin]]
+name = "upgrade"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+
+# Windows gets TLS (wss://) from the system's own SChannel; other systems build
+# without TLS so that nothing but a Rust toolchain is needed (they are for tests).
+[target.'cfg(windows)'.dependencies]
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "native-tls"] }
+
+[target.'cfg(not(windows))'.dependencies]
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.101"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Media",
+    "Win32_Media_Audio",
+    "Win32_Media_Multimedia",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Accessibility",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+# Not panic = "abort": the companion runs as a thread of the launcher, and a
+# bug in it must not take the database and the backend down with it.

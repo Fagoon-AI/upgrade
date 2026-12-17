@@ -85,6 +85,25 @@ def log(msg: str) -> None:
             pass
 
 
+def companion_command(folder: Path, choice: str = "") -> list[str] | None:
+    """How to start the Live companion found in `folder`, or None when there is none.
+
+    The native program (desktop/native, built as upgrade.exe) is used when it
+    is there; the Python one (desktop/companion) is the fallback. Setting
+    UPGRADE_COMPANION to "python" or "native" picks one, "off" starts neither.
+    """
+    choice = choice.strip().lower()
+    native = folder / "upgrade.exe"
+    python = (folder / "upgrade_companion").is_dir()
+    if choice == "off":
+        return None
+    if native.is_file() and choice != "python":
+        return [str(native), "companion"]
+    if python and choice != "native":
+        return [python_exe(), "-m", "upgrade_companion"]
+    return None
+
+
 def python_exe() -> str:
     # Children use the console interpreter (hidden by CREATE_NO_WINDOW), so
     # their output can be captured in the log files.
@@ -425,7 +444,8 @@ class Launcher:
         the talk keys (desktop/companion). Windows only. It keeps trying to
         reach the backend by itself, and Upgrade works without it."""
         folder = ROOT / "companion"
-        if not IS_WINDOWS or not (folder / "upgrade_companion").is_dir():
+        command = companion_command(folder, os.environ.get("UPGRADE_COMPANION", ""))
+        if not IS_WINDOWS or command is None:
             return
         env = self.env()
         env.pop("LIVE_COMPANION_SECRET", None)
@@ -434,7 +454,7 @@ class Launcher:
             "UPGRADE_LIVE_SERVER": f"ws://127.0.0.1:{BACKEND_PORT}/api/v1/live/session",
         })
         try:
-            self.spawn("companion", [python_exe(), "-m", "upgrade_companion"], cwd=folder, env=env)
+            self.spawn("companion", command, cwd=folder, env=env)
         except OSError as e:
             log(f"Live companion not started: {e}")
 
