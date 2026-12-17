@@ -15,7 +15,13 @@ import pytest
 
 from src.api.v1.routers.workspace import llm_models
 from src.llms import claude_models
-from src.llms.anthropic_llm import DECLINED, AnthropicLLM, ClaudeError, to_claude_messages, to_claude_tools
+from src.llms.anthropic_llm import (
+    DECLINED,
+    AnthropicLLM,
+    ClaudeError,
+    to_claude_messages,
+    to_claude_tools,
+)
 from src.schemas.llm import BaseLLMConfig
 from src.services.agents import llm_tasks
 from src.services.map_model_provider import get_model_provider
