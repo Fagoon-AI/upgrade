@@ -9,6 +9,11 @@
 # ninja, a C/C++ compiler, and for Windows also g++-mingw-w64-x86-64-posix and
 # nsis (makensis). Run from anywhere inside the repo.
 #
+# Optional, for Windows: cargo with the x86_64-pc-windows-gnu target
+# (rustup target add x86_64-pc-windows-gnu). With it the package gets the native
+# companion, desktop/native; without it only the Python one. NATIVE_COMPANION=0
+# leaves it out, NATIVE_COMPANION=1 makes a missing cargo an error.
+#
 # Everything downloaded is cached in $CACHE (default: ~/.cache/upgrade-desktop).
 set -euo pipefail
 
@@ -39,7 +44,12 @@ EMBED_NAME="nomic-embed-text"
 # Live's offline speech: https://github.com/k2-fsa/sherpa-onnx/releases
 SHERPA_MODELS="https://github.com/k2-fsa/sherpa-onnx/releases/download"
 WHISPER_SIZE="${WHISPER_SIZE:-base}"            # tiny, base, small, medium: bigger hears better, slower
-VOICE="${VOICE:-vits-piper-en_US-amy-low}"
+# The assistant's voices, one per word: id|archive|Name|Accent|gender|speed. The
+# first is the default. Both are Piper voices trained on public-domain LibriVox
+# recordings (their MODEL_CARD is installed beside them).
+VOICES="${VOICES:-john|vits-piper-en_US-john-medium|John|American|male|1.08 cori|vits-piper-en_GB-cori-medium|Cori|British|female|1.0}"
+# Hears the wake phrase ("Hey <name>") while the assistant is on standby. English.
+WAKE_MODEL="sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 EMBED_URL="https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q8_0.gguf"
 EMBED_FILE="nomic-embed-text-v1.5.Q8_0.gguf"
 APP_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$REPO/pyproject.toml" | head -1)"
@@ -74,8 +84,9 @@ REQ_IN="$STAGE/requirements.in"
 sed -n '/^dependencies = \[/,/^\]/p' "$REPO/pyproject.toml" | grep -oE '"[^"]+"' | tr -d '"' > "$REQ_IN"
 printf 'pgserver==0.1.4\npystray>=0.19\ndiskcache>=5.6\n' >> "$REQ_IN"
 # Live: offline speech in the backend (sherpa-onnx 2 dropped the phonemizer
-# the Piper voice needs), and the companion that controls the computer.
-printf 'sherpa-onnx>=1.12,<2\n' >> "$REQ_IN"
+# the Piper voices need; sentencepiece spells the wake phrase for its model),
+# and the companion that controls the computer.
+printf 'sherpa-onnx>=1.12,<2\nsentencepiece>=0.2\n' >> "$REQ_IN"
 grep -v '^#' "$REPO/desktop/companion/requirements.txt" >> "$REQ_IN"
 
 if [ "$TARGET" = windows ]; then
@@ -191,25 +202,65 @@ $FAST_ENTRY
 JSON
 
 # --------------------------------------------------------------------------- #
-say "Live: offline speech (Whisper $WHISPER_SIZE, a Piper voice) and the companion"
+say "Live: offline speech (Whisper $WHISPER_SIZE, the voices, the wake word)"
 # Read by src/services/live/speech.py from models/speech/<folder>.
 SPEECH="$STAGE/models/speech"
+UNPACK="$CACHE/speech-unpacked"
 fetch "$SHERPA_MODELS/asr-models/sherpa-onnx-whisper-$WHISPER_SIZE.tar.bz2" "sherpa-onnx-whisper-$WHISPER_SIZE.tar.bz2"
-fetch "$SHERPA_MODELS/tts-models/$VOICE.tar.bz2" "$VOICE.tar.bz2"
-rm -rf "$SPEECH" "$CACHE/speech-unpacked"
-mkdir -p "$SPEECH/whisper-$WHISPER_SIZE" "$SPEECH/voice" "$CACHE/speech-unpacked"
-tar -xjf "$CACHE/sherpa-onnx-whisper-$WHISPER_SIZE.tar.bz2" -C "$CACHE/speech-unpacked"
-tar -xjf "$CACHE/$VOICE.tar.bz2" -C "$CACHE/speech-unpacked"
-W="$CACHE/speech-unpacked/sherpa-onnx-whisper-$WHISPER_SIZE"
+fetch "$SHERPA_MODELS/kws-models/$WAKE_MODEL.tar.bz2" "$WAKE_MODEL.tar.bz2"
+fetch "$SHERPA_MODELS/asr-models/silero_vad.onnx" "silero_vad.onnx"
+rm -rf "$SPEECH" "$UNPACK"
+mkdir -p "$SPEECH/whisper-$WHISPER_SIZE" "$SPEECH/wake-en" "$SPEECH/vad" "$UNPACK"
+tar -xjf "$CACHE/sherpa-onnx-whisper-$WHISPER_SIZE.tar.bz2" -C "$UNPACK"
+W="$UNPACK/sherpa-onnx-whisper-$WHISPER_SIZE"
 cp "$W/$WHISPER_SIZE-encoder.int8.onnx" "$W/$WHISPER_SIZE-decoder.int8.onnx" "$W/$WHISPER_SIZE-tokens.txt" "$SPEECH/whisper-$WHISPER_SIZE/"
-V="$CACHE/speech-unpacked/$VOICE"
-cp "$V"/*.onnx "$V/tokens.txt" "$SPEECH/voice/"
-cp -a "$V/espeak-ng-data" "$SPEECH/voice/"
-[ -f "$V/MODEL_CARD" ] && cp "$V/MODEL_CARD" "$SPEECH/voice/"
-rm -rf "$CACHE/speech-unpacked"
+tar -xjf "$CACHE/$WAKE_MODEL.tar.bz2" -C "$UNPACK"
+K="$UNPACK/$WAKE_MODEL"
+cp "$K"/encoder-*.int8.onnx "$K"/decoder-*.int8.onnx "$K"/joiner-*.int8.onnx "$K/tokens.txt" "$K/bpe.model" "$SPEECH/wake-en/"
+cp "$CACHE/silero_vad.onnx" "$SPEECH/vad/"
+DEFAULT_VOICE=true
+for entry in $VOICES; do
+  IFS='|' read -r v_id v_archive v_name v_accent v_gender v_speed <<< "$entry"
+  fetch "$SHERPA_MODELS/tts-models/$v_archive.tar.bz2" "$v_archive.tar.bz2"
+  tar -xjf "$CACHE/$v_archive.tar.bz2" -C "$UNPACK"
+  V="$UNPACK/$v_archive"
+  mkdir -p "$SPEECH/voice-$v_id"
+  cp "$V"/*.onnx "$V/tokens.txt" "$SPEECH/voice-$v_id/"
+  if [ -f "$V/MODEL_CARD" ]; then cp "$V/MODEL_CARD" "$SPEECH/voice-$v_id/"; fi
+  # One copy of the pronunciation data serves every voice.
+  if [ ! -d "$SPEECH/espeak-ng-data" ]; then cp -a "$V/espeak-ng-data" "$SPEECH/"; fi
+  printf '{"id": "%s", "name": "%s", "accent": "%s", "gender": "%s", "speed": %s, "default": %s}\n' \
+    "$v_id" "$v_name" "$v_accent" "$v_gender" "$v_speed" "$DEFAULT_VOICE" > "$SPEECH/voice-$v_id/voice.json"
+  DEFAULT_VOICE=false
+done
+rm -rf "$UNPACK"
+
+# --------------------------------------------------------------------------- #
+say "Live: the companion that sees and controls the computer"
 mkdir -p "$STAGE/companion"
 cp -a "$REPO/desktop/companion/upgrade_companion" "$REPO/desktop/companion/NOTICE" "$STAGE/companion/"
 find "$STAGE/companion" -name '__pycache__' -type d -prune -exec rm -rf {} +
+if [ "$TARGET" = windows ] && [ "${NATIVE_COMPANION:-auto}" != 0 ]; then
+  # desktop/native: the same job as one small program. The launcher starts it
+  # when it is there and the Python one above otherwise.
+  if command -v cargo >/dev/null; then
+    ( cd "$REPO/desktop/native" && cargo build --release --locked --target x86_64-pc-windows-gnu )
+    cp "$REPO/desktop/native/target/x86_64-pc-windows-gnu/release/upgrade.exe" "$STAGE/companion/"
+  elif [ "${NATIVE_COMPANION:-auto}" = 1 ]; then
+    echo "ERROR: NATIVE_COMPANION=1 but cargo is not installed" >&2; exit 1
+  else
+    echo "cargo is not installed: the package gets the Python companion only"
+  fi
+fi
+
+# --------------------------------------------------------------------------- #
+say "WhatsApp gateway (links an account by QR code)"
+# Found by src/services/deployment/whatsapp_bridge.py beside app/, run with node/.
+# Its packages are plain JavaScript and WebAssembly, the same on every system.
+mkdir -p "$STAGE/whatsapp-bridge"
+cp "$REPO/whatsapp-bridge/bridge.mjs" "$REPO/whatsapp-bridge/package.json" "$REPO/whatsapp-bridge/package-lock.json" \
+   "$REPO/whatsapp-bridge/README.md" "$STAGE/whatsapp-bridge/"
+( cd "$STAGE/whatsapp-bridge" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error )
 
 # --------------------------------------------------------------------------- #
 say "Launcher"

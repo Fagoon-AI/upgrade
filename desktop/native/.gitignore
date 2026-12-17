@@ -1,1 +1,3 @@
 /target/
+# The root .gitignore drops *.lock; a program keeps its lock file so every build uses the same versions.
+!Cargo.lock

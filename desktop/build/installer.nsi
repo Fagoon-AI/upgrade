@@ -34,7 +34,7 @@ VIAddVersionKey "LegalCopyright" "Apache-2.0"
 !define MUI_ICON "${STAGE}\launcher\upgrade.ico"
 !define MUI_UNICON "${STAGE}\launcher\upgrade.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "This installs Upgrade, a self-hosted AI platform, on this computer.$\r$\n$\r$\nEverything runs locally: the database, the app and two small AI models (Qwen2.5 1.5B and the faster Qwen3 0.6B), which run inside Upgrade itself. No Docker or internet connection is needed to use it.$\r$\n$\r$\nIt needs about 4.5 GB of disk space."
+!define MUI_WELCOMEPAGE_TEXT "This installs Upgrade, a self-hosted AI platform, on this computer.$\r$\n$\r$\nEverything runs locally: the database, the app, an AI model that runs inside Upgrade itself, and the assistant's speech. No Docker or internet connection is needed to use it.$\r$\n$\r$\nIt needs about 4.5 GB of disk space."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Start Upgrade now"
 !define MUI_FINISHPAGE_RUN_FUNCTION StartApp
@@ -72,6 +72,7 @@ Section "Upgrade" SecMain
   RMDir /r "$INSTDIR\frontend"
   RMDir /r "$INSTDIR\launcher"
   RMDir /r "$INSTDIR\companion"
+  RMDir /r "$INSTDIR\whatsapp-bridge"
   ; Earlier versions ran the model with Ollama; the backend runs it itself now.
   RMDir /r "$INSTDIR\ollama"
   RMDir /r "$INSTDIR\models"
@@ -84,8 +85,11 @@ Section "Upgrade" SecMain
   File /r "${STAGE}\frontend"
   File /r "${STAGE}\node"
   File /r "${STAGE}\launcher"
-  ; Live: the part that sees and controls this computer (desktop/companion).
+  ; Live: the part that sees and controls this computer (desktop/native, and
+  ; desktop/companion as the fallback).
   File /r "${STAGE}\companion"
+  ; Links a WhatsApp account by QR code (whatsapp-bridge).
+  File /r "${STAGE}\whatsapp-bridge"
   ; The model (GGUF) doesn't compress; storing it saves build and install time.
   SetCompress off
   File /r "${STAGE}\models"
