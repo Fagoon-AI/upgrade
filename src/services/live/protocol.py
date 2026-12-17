@@ -74,7 +74,9 @@ listening      {"mode": "off"|"standby"|"awake", "source": "computer"|"viewer"|"
                reply to what it just said (no chime is needed then).
 transcript     {"text": "...", "source": "voice"|"text"}: the request as understood.
 step           {"n": 1, "command": 'press "Save"', "state": "running"|"done"|
-               "failed"|"denied"|"declined", "detail": ""}.
+               "failed"|"denied"|"declined", "detail": ""}. A tool step may
+               also carry "label": what it is doing in plain words ("Building
+               the workflow"), to show in place of the command.
 confirm        {"id": "c1", "command": 'press "Send"', "reason": "sends a
                message"}: ask the user; the first confirm.reply counts, and
                no reply within 60 seconds counts as "no".

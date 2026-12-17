@@ -1,6 +1,5 @@
 """Deploying an agent to WhatsApp by QR code: the API the page uses, the webhook
 the gateway calls, and the built-in gateway process."""
-import asyncio
 import contextlib
 import time
 import uuid
@@ -72,7 +71,7 @@ def app(monkeypatch):
                         setattr(row, key, value)
                 return None
             found = row if row.exists else None
-            return SimpleNamespace(scalars=lambda: SimpleNamespace(first=lambda: found, all=lambda: []))
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(first=lambda: found, all=list))
 
         def add(self, new):
             row.exists, row.state, row.user_id, row.session_id = True, new.state, new.user_id, new.session_id
@@ -162,9 +161,9 @@ def test_a_page_that_connects_after_starting_still_gets_the_code(app):
 def test_watching_needs_the_ticket_from_start(app):
     start(app)
     for session_id in (AGENT, f"{AGENT}.{int(time.time()) + 60}.forged", f"{AGENT}.{watch_ticket(AGENT, now=time.time() - 3600)}"):
-        with pytest.raises(WebSocketDisconnect) as closed:
-            with app.client.websocket_connect(f"/api/v1/whatsapp-session/ws/{session_id}") as ws:
-                ws.receive_json()
+        with (pytest.raises(WebSocketDisconnect) as closed,
+              app.client.websocket_connect(f"/api/v1/whatsapp-session/ws/{session_id}") as ws):
+            ws.receive_json()
         assert closed.value.code == whatsapp.NOT_ALLOWED
 
 
@@ -431,8 +430,8 @@ async def test_a_number_linked_to_a_workflow_hands_its_messages_to_it(monkeypatc
             return False
 
     class App:
-        class state:  # noqa: N801 - stands in for app.state
-            class postgres_manager:  # noqa: N801
+        class state:
+            class postgres_manager:
                 @staticmethod
                 def get_session():
                     return Session()

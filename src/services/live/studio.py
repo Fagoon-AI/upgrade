@@ -449,6 +449,9 @@ def _name(keys: list[str], trigger: str, description: str) -> str:
     return (title[:1].upper() + title[1:]) if title else "My workflow"
 
 
+_MAIN_TEXT = ("user_content", "prompt", "message", "body", "content")  # where a step takes its text
+
+
 def graph(p: Plan) -> dict[str, Any]:
     """The plan as the workflow editor stores a graph: each step carries its
     type's definition (so the editor can draw and edit it) with the values on
@@ -456,16 +459,28 @@ def graph(p: Plan) -> dict[str, Any]:
     from src.services.workflow_engine.registry import NodeRegistry
 
     nodes, edges = [], []
+    came_from: tuple[str, str] | None = None   # the step before, and the output it passes on
     for i, step in enumerate(p.steps):
         manifest = json.loads(json.dumps(NodeRegistry.get_manifest(step.node), default=str))
+        for f in manifest.get("fields") or []:
+            if f.get("name") in step.values:  # the step's card in the editor shows a field's "default"
+                f["default"] = step.values[f["name"]]
         nodes.append({
             "id": step.id, "type": "custom", "position": {"x": 80 + i * 340, "y": 180},
             "data": {**manifest, "label": step.label, **step.values},
         })
-        if i:
-            previous = p.steps[i - 1].id
-            edges.append({"id": f"e-{previous}-{step.id}", "source": previous, "target": step.id,
-                          "sourceHandle": "output", "targetHandle": "input"})
+        if came_from:
+            # The editor draws a connection between named points: an output of
+            # the step before, and a text field of this one (or its one "input").
+            texts = [f["name"] for f in manifest.get("fields") or [] if f.get("type") == "textarea"]
+            into = next((name for name in (*_MAIN_TEXT, *texts) if name in texts and name in step.values),
+                        texts[0] if texts else "input")
+            edges.append({"id": f"e-{came_from[0]}-{step.id}", "source": came_from[0], "target": step.id,
+                          "sourceHandle": came_from[1], "targetHandle": into})
+        outputs = manifest.get("outputs") or ["output"]
+        named = re.search(r"\.(\w+) \}\}$", step.text)
+        out = named.group(1) if named and named.group(1) in outputs else ("initial_input" if "initial_input" in outputs else outputs[0])
+        came_from = (step.id, out)
     return {"nodes": nodes, "edges": edges, "viewport": {"x": 0, "y": 0, "zoom": 1}}
 
 
@@ -739,18 +754,20 @@ register(Tool(
     "Build a workflow in Upgrade. Steps (optional, in running order) from: " + ", ".join(KEYS)
     + '; a leading "whatsapp" or "schedule" is what starts it.',
     {"description": "what it should do, in the user's words", "name": "a short name", "steps": "list of step keys"},
-    _create_workflow, available=_signed_in))
+    _create_workflow, available=_signed_in, doing="Building the workflow"))
 register(Tool("create_agent", "Create an AI agent in Upgrade.",
               {"name": "its name", "instructions": "what it does and how it should behave"},
-              _create_agent, available=_signed_in))
+              _create_agent, available=_signed_in, doing="Creating the agent"))
 register(Tool("run_workflow", "Run one of the user's workflows and report what it produced.",
-              {"name": "the workflow's name", "input": "text to start it with"}, _run_workflow, available=_signed_in))
+              {"name": "the workflow's name", "input": "text to start it with"}, _run_workflow, available=_signed_in,
+              doing="Running the workflow"))
 register(Tool("list_items", "Name the user's workflows or agents.", {"what": "workflows or agents"},
-              _list_items, available=_signed_in))
+              _list_items, available=_signed_in, doing="Looking through your Upgrade"))
 register(Tool("show_page", "Show a page of Upgrade: " + ", ".join(sorted({k for k in PAGES if " " not in k}))
-              + ', or "<name> workflow" / "<name> agent".', {"page": "which page"}, _show_page, available=_signed_in))
+              + ', or "<name> workflow" / "<name> agent".', {"page": "which page"}, _show_page, available=_signed_in,
+              doing="Opening the page"))
 register(Tool("deploy_whatsapp", "Put an agent on WhatsApp: shows the QR code to scan.", {"agent": "the agent's name"},
-              _deploy_whatsapp, available=_signed_in))
+              _deploy_whatsapp, available=_signed_in, doing="Getting WhatsApp ready"))
 
 
 # --------------------------------------------------------------------------- asking without a model

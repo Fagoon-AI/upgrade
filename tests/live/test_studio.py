@@ -68,6 +68,8 @@ def test_a_conversation_on_whatsapp_is_answered_where_it_came_from():
     assert reply.values == {"to": "{{ steps['start'].initial_input.from }}", "message": "{{ steps['ai'].content }}",
                             "agent_id": "{{ steps['start'].initial_input.agent_id }}"}
     assert p.name == "WhatsApp and YouTube"
+    assert [(e["sourceHandle"], e["targetHandle"]) for e in studio.graph(p)["edges"]] == [
+        ("initial_input", "input"), ("videos", "user_content"), ("content", "message")]
 
 
 def test_a_scheduled_workflow_knows_when_and_about_what():
@@ -115,9 +117,16 @@ def test_the_graph_is_one_the_editor_and_the_engine_both_read(request_text):
         assert not set(step.values) & ENGINE_IGNORES
         known = {f["name"] for f in data["fields"]}
         assert set(step.values) <= known, f"{step.node} has no field {set(step.values) - known}"
+        shown = {f["name"]: f.get("default") for f in data["fields"]}
         for name, value in step.values.items():
-            assert data[name] == value  # values sit on top, where the editor and the engine look
+            assert data[name] == value   # on top: where the engine and the editor's settings panel look
+            assert shown[name] == value  # and as the field's default: what the step's card shows
     assert [(e["source"], e["target"]) for e in g["edges"]] == [(a.id, b.id) for a, b in zip(p.steps, p.steps[1:], strict=False)]
+    by_id = {n["id"]: n["data"] for n in g["nodes"]}
+    for edge in g["edges"]:  # each end is a point the editor draws: an output, and a text field or "input"
+        assert edge["sourceHandle"] in by_id[edge["source"]]["outputs"]
+        texts = [f["name"] for f in by_id[edge["target"]]["fields"] if f["type"] == "textarea"]
+        assert edge["targetHandle"] in (texts or ["input"])
 
 
 ASKED = [
@@ -327,6 +336,7 @@ def test_whatsapp_step_addresses_and_picks_the_linked_number():
 def test_a_failed_run_keeps_its_reason():
     """The reason is assigned, not written into the old dict: SQLAlchemy does
     not save a change made inside a JSON column's value."""
+    from src.models.sql.workflow import connection, schedule, user, version, workflow  # noqa: F401 - what a run refers to
     from src.models.sql.workflow.execution import WorkflowExecution
 
     before = {"start": {"status": "started"}}
@@ -337,3 +347,16 @@ def test_a_failed_run_keeps_its_reason():
     run = WorkflowExecution(context_data=None)
     run.mark_cancelled()
     assert run.context_data == {"error": "Cancelled by user", "cancelled": True}
+
+
+async def test_a_tool_step_says_what_it_is_doing_in_plain_words(upgrade):
+    # The panel shows "Building the workflow", not the tool's name and its JSON.
+    ctx, _ = upgrade
+    events = Recorder()
+    await Agent(Script(), None, events, context=ctx).run("build me a workflow that answers questions")
+    steps = [e for e in events.events if e["type"] == "step"]
+    assert [e["label"] for e in steps] == ["Building the workflow", "Building the workflow"]
+    assert steps[0]["command"].startswith("tool create_workflow ")  # the command itself still travels with it
+    assert tools.doing("no_such_tool") == ""
+    assert all(tools.REGISTRY[name].doing for name in
+               ("create_workflow", "create_agent", "run_workflow", "list_items", "show_page", "deploy_whatsapp"))

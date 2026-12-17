@@ -34,6 +34,7 @@ class Tool:
     run: Callable[[dict[str, Any], ToolContext], Awaitable[str]]
     needs_network: bool = False
     available: Callable[[ToolContext], bool] = field(default=lambda ctx: True)
+    doing: str = ""  # what a person is shown while it runs ("Building the workflow")
 
 
 REGISTRY: dict[str, Tool] = {}
@@ -42,6 +43,12 @@ REGISTRY: dict[str, Tool] = {}
 def register(tool: Tool) -> Tool:
     REGISTRY[tool.name] = tool
     return tool
+
+
+def doing(name: str) -> str:
+    """What to show while the tool runs, in words; empty for a tool that has none."""
+    tool = REGISTRY.get(name)
+    return tool.doing if tool else ""
 
 
 def describe(ctx: ToolContext) -> str:
@@ -104,6 +111,7 @@ async def _knowledge(args: dict[str, Any], ctx: ToolContext) -> str:
 
 
 register(Tool("web_search", "Search the web (needs internet).", {"query": "what to search for"}, _web_search,
-              needs_network=True))
+              needs_network=True, doing="Searching the web"))
 register(Tool("knowledge", "Search the user's own Knowledge Base files.", {"query": "what to look for"}, _knowledge,
-              available=lambda ctx: bool(ctx.user_id and getattr(ctx.app_state, "vector_store", None) is not None)))
+              available=lambda ctx: bool(ctx.user_id and getattr(ctx.app_state, "vector_store", None) is not None),
+              doing="Looking in your knowledge base"))

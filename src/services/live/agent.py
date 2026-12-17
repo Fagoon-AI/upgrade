@@ -159,12 +159,14 @@ class Agent:
 
             n += 1
             if command.kind == "tool":
-                await events.emit({"type": "step", "n": n, "command": text, "state": "running", "detail": ""})
+                label = tools.doing(command.target)  # shown in place of the command text
+                await events.emit({"type": "step", "n": n, "command": text, "label": label, "state": "running",
+                                   "detail": ""})
                 result = await tools.run(command.target, command.text, self.context)
                 failed = result.startswith("error:")
                 out.steps.append(f"{text} -> {result}")
-                await events.emit({"type": "step", "n": n, "command": text, "state": "failed" if failed else "done",
-                                   "detail": result[:200]})
+                await events.emit({"type": "step", "n": n, "command": text, "label": label,
+                                   "state": "failed" if failed else "done", "detail": result[:200]})
                 last = command
                 if not planned_by_model:  # asked for by name ("build me a workflow..."): the result is the answer
                     if failed:
