@@ -8,7 +8,7 @@ export const AudioWaveform: React.FC<AudioWaveformProps> = ({ level }) => {
       {Array.from({ length: 5 }).map((_, i) => (
         <div
           key={i}
-          className="w-1 bg-orange-500 rounded-full transition-all duration-150"
+          className="w-1 bg-brand-500 rounded-full transition-all duration-150"
           style={{
             height: `${Math.min(100, level * (i + 1) * 20)}%`,
           }}

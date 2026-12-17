@@ -300,7 +300,7 @@ const CheckoutContent: React.FC = () => {
               >
                 <button
                   type="submit"
-                  className="w-full py-3 px-4 bg-black dark:bg-orange-400 text-white rounded-lg hover:bg-blue-600 transition-colors duration-200 font-medium shadow-sm"
+                  className="w-full py-3 px-4 bg-black dark:bg-brand-400 text-white rounded-lg hover:bg-blue-600 transition-colors duration-200 font-medium shadow-sm"
                 >
                   Pay
                 </button>

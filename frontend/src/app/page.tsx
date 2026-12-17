@@ -1,35 +1,36 @@
 "use client";
 
+import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import React, { useEffect } from "react";
-import dynamic from "next/dynamic";
+import AssistantCore from "@/components/assistant/AssistantCore";
+import { useMe } from "@/lib/store/user";
 
-const Lottie = dynamic(() => import("lottie-react"), { ssr: false });
-import animationData from "../../public/upgrade.json";
-
-const Homepage = () => {
+/**
+ * The front door: the core wakes, then a signed-in visitor lands on Live,
+ * the assistant's home (a signed-out one is sent to the login page).
+ */
+export default function Homepage() {
   const router = useRouter();
+  const { data: user, isError } = useMe();
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const timer = setTimeout(() => {
-        router.replace("/chat");
-      }, 1500);
-      return () => clearTimeout(timer);
+    if (isError) {
+      router.replace("/login");
+      return;
     }
-  }, [router]);
+    if (!user) return;
+    const timer = setTimeout(() => router.replace("/live"), 900);
+    return () => clearTimeout(timer);
+  }, [isError, router, user]);
 
   return (
-    <div className="h-screen w-screen fixed flex items-center justify-center bg-[#0a0a0a] text-white">
-      <div className="bg-[#A020F0]/80 absolute top-[-164px] left-[136px] h-[300px] w-[50px] rounded-full blur-[7rem] sm:w-[300px] transition-all duration-500"></div>
-      <Lottie
-        animationData={animationData}
-        loop={true}
-        style={{ height: "100px", width: "100px" }}
-      />
-      <div className="text-[50px] font-bold tracking-widest ml-4">UPGRADE</div>
+    <div className="flex h-[100dvh] w-full flex-col items-center justify-center gap-6">
+      <div className="h-56 w-56 animate-fade-up">
+        <AssistantCore mood={user ? "ready" : "off"} lens={0} />
+      </div>
+      <h1 className="font-mono text-sm font-medium uppercase tracking-[0.5em] text-muted-foreground" style={{ fontSize: 14 }}>
+        Upgrade
+      </h1>
     </div>
   );
-};
-
-export default Homepage;
+}

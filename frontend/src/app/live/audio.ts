@@ -1,4 +1,4 @@
-// Microphone capture and speech playback for the Live page.
+// Microphone capture and speech playback for the assistant.
 // Both sides of the Live protocol use 16-bit signed little-endian mono PCM.
 
 export const MIC_RATE = 16000;
@@ -82,24 +82,61 @@ export async function startMic(onFrame: (pcm: ArrayBuffer) => void): Promise<() 
   }
 }
 
+/** How loud a PCM16 frame is, 0 to 1 (root mean square). */
+export function frameLevel(pcm: ArrayBuffer): number {
+  const samples = new Int16Array(pcm, 0, Math.floor(pcm.byteLength / 2));
+  if (!samples.length) return 0;
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i] / 32768;
+    sum += s * s;
+  }
+  return Math.sqrt(sum / samples.length);
+}
+
 /** Plays PCM16 mono frames one after another as they arrive. */
 export class PcmPlayer {
   private context: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private scope: Uint8Array | null = null;
   private nextStart = 0;
   private playing = new Set<AudioBufferSourceNode>();
+
+  /** True while speech is coming out of the speakers. */
+  get active(): boolean {
+    return this.playing.size > 0;
+  }
+
+  /** How loud the speech is right now, 0 to 1. Cheap: meant to be read every frame. */
+  level(): number {
+    if (!this.analyser || !this.scope || !this.playing.size) return 0;
+    this.analyser.getByteTimeDomainData(this.scope);
+    let sum = 0;
+    for (let i = 0; i < this.scope.length; i++) {
+      const s = (this.scope[i] - 128) / 128;
+      sum += s * s;
+    }
+    return Math.sqrt(sum / this.scope.length);
+  }
 
   play(pcm: ArrayBuffer, rate: number): void {
     const samples = new Int16Array(pcm, 0, Math.floor(pcm.byteLength / 2));
     if (!samples.length) return;
     try {
       const context = (this.context ??= new AudioContext());
+      if (!this.analyser) {
+        this.analyser = context.createAnalyser();
+        this.analyser.fftSize = 256;
+        this.scope = new Uint8Array(this.analyser.fftSize);
+        this.analyser.connect(context.destination);
+      }
       void context.resume();
       const buffer = context.createBuffer(1, samples.length, rate);
       const channel = buffer.getChannelData(0);
       for (let i = 0; i < samples.length; i++) channel[i] = samples[i] / 32768;
       const source = context.createBufferSource();
       source.buffer = buffer;
-      source.connect(context.destination);
+      source.connect(this.analyser);
       this.nextStart = Math.max(this.nextStart, context.currentTime + 0.03);
       source.start(this.nextStart);
       this.nextStart += buffer.duration;
@@ -126,5 +163,7 @@ export class PcmPlayer {
     this.stop();
     void this.context?.close().catch(() => undefined);
     this.context = null;
+    this.analyser = null;
+    this.scope = null;
   }
 }

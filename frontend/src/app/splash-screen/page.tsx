@@ -28,7 +28,7 @@ const SplashScreen = () => {
         localStorage.setItem("name", trimmedName);
 
         // Use a slight delay for smooth transition
-        setTimeout(() => router.push("/chat"), 200);
+        setTimeout(() => router.push("/live"), 200);
       }
     } catch (error) {
       console.error("Error setting user name:", error);
@@ -40,7 +40,7 @@ const SplashScreen = () => {
     <div className="fixed inset-0 overflow-hidden pointer-events-none">
       {[
         "purple-400 via-blue-300 -top-24 left-20 w-[45%] h-[45%]",
-        "red-400 via-orange-300 top-1/2 -left-10 w-[40%] h-[40%]",
+        "red-400 via-brand-300 top-1/2 -left-10 w-[40%] h-[40%]",
         "pink-400 via-purple-300 -top-20 right-16 w-[50%] h-[50%]",
         "blue-400 via-purple-300 bottom-10 right-10 w-[40%] h-[40%]",
       ].map((blurConfig, index) => (
@@ -58,7 +58,7 @@ const SplashScreen = () => {
   return (
     <div
       className={`relative h-screen flex flex-col items-center justify-center 
-        bg-white text-black dark:bg-[#1a1a1a] dark:text-white`}
+        bg-white text-black dark:bg-gray-900 dark:text-white`}
     >
       {renderBackgroundBlur()}
       <div className="w-full max-w-md px-6 sm:px-12">
@@ -71,7 +71,7 @@ const SplashScreen = () => {
               transition={{ delay: 0.3 }}
               className="absolute top-1/2 left-1/2 transform -translate-x-1/2 
                 -translate-y-1/2 rounded-lg p-8 sm:p-10 shadow-lg 
-                bg-white dark:bg-[#1a1a1a] border border-gray-200 
+                bg-white dark:bg-gray-900 border border-gray-200 
                 dark:border-gray-600"
             >
               <div className="flex items-center gap-3 justify-center mb-6">
@@ -102,7 +102,7 @@ const SplashScreen = () => {
                     minLength={2}
                     className="border rounded-l-lg p-3 flex-grow focus:ring-0
                       border-gray-300 dark:border-gray-600 
-                      dark:bg-[#1a1a1a] dark:text-white"
+                      dark:bg-gray-900 dark:text-white"
                   />
                   <button
                     type="submit"

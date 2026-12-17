@@ -1,33 +1,28 @@
 "use client";
 
 import { useTheme } from "next-themes";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { RiMoonLine, RiSunLine } from "react-icons/ri";
+import { Moon, Sun } from "lucide-react";
 
+/** The theme switch of the pages without the app shell (login and the like). */
 export default function ThemeToggle() {
-  const { theme, setTheme } = useTheme();
+  const { resolvedTheme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
-
-  const router = useRouter();
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
   if (!mounted) return null;
-  if (window.location.pathname === '/workflow') return null;
+  const dark = resolvedTheme !== "light";
   return (
     <button
-      onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-      className="fixed top-4 right-4 p-2 rounded-lg bg-gray-200 dark:bg-[#2e2e2e] z-50 hover:bg-gray-300 dark:hover:bg-[#2e2e2e]/80 transition-colors duration-200"
-      aria-label="Toggle theme"
+      type="button"
+      onClick={() => setTheme(dark ? "light" : "dark")}
+      className="glass fixed right-4 top-4 z-50 flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors duration-200 hover:text-foreground"
+      aria-label={dark ? "Switch to the light theme" : "Switch to the dark theme"}
     >
-      {theme === "dark" ? (
-        <RiSunLine className="w-5 h-5 text-yellow-500" />
-      ) : (
-        <RiMoonLine className="w-5 h-5 text-gray-700" />
-      )}
+      {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
     </button>
   );
 }

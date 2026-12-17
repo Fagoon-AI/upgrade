@@ -8,6 +8,7 @@ import { API_ENDPOINTS } from "@/utils/api/api";
 import { IAgentView } from "@/types/agent";
 import axios from "@/lib/api/axios";
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { useMe } from "@/lib/store/user";
 
 const AgentCardSkeleton = () => (
@@ -30,7 +31,33 @@ const AgentCardSkeleton = () => (
   </Card>
 );
 
+/** /agents?deploy=<agent id>&channel=whatsapp opens that agent's deploy dialog
+ * (on the QR code): where the assistant sends you to link a phone. Read from the
+ * address on arrival and whenever the assistant navigates here again. */
+function useDeployLink(): { agentId: string; channel: string } {
+  const [link, setLink] = useState({ agentId: "", channel: "" });
+  useEffect(() => {
+    const read = () => {
+      const query = new URLSearchParams(window.location.search);
+      setLink({ agentId: query.get("deploy") || "", channel: query.get("channel") || "" });
+    };
+    read();
+    // Next.js changes the address through history: look again after each change.
+    const { pushState, replaceState } = window.history;
+    window.history.pushState = function (...args) { pushState.apply(this, args); setTimeout(read); };
+    window.history.replaceState = function (...args) { replaceState.apply(this, args); setTimeout(read); };
+    window.addEventListener("popstate", read);
+    return () => {
+      window.history.pushState = pushState;
+      window.history.replaceState = replaceState;
+      window.removeEventListener("popstate", read);
+    };
+  }, []);
+  return link;
+}
+
 export default function AgentsPage() {
+  const deployLink = useDeployLink();
   const { data: user } = useMe();
   const userId = user?._id || user?.id || user?.uuid || user?.data?.user?.id || user?.data?.id || user?.data?._id;
 
@@ -81,7 +108,13 @@ export default function AgentsPage() {
           ))
         ) : userAgents.length > 0 ? (
           userAgents.map((agent) => (
-            <AgentCard key={(agent as any)._id || (agent as any).id} agent={agent} isCustom />
+            <AgentCard
+              key={(agent as any)._id || (agent as any).id}
+              agent={agent}
+              isCustom
+              deployNow={deployLink.agentId !== "" && deployLink.agentId === ((agent as any)._id || (agent as any).id)}
+              deployChannel={deployLink.channel}
+            />
           ))
         ) : (
           <p className="text-muted-foreground col-span-full py-8 text-center">You have not created any agents yet</p>

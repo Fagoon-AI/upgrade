@@ -154,7 +154,7 @@ const NovaMiniChat: React.FC = () => {
             )}
             <div
                 className={`px-3 rounded-lg max-w-[75%] text-sm leading-relaxed ${message.role === "user"
-                    ? "bg-orange-600 text-white rounded-tr-none"
+                    ? "bg-brand-600 text-white rounded-tr-none"
                     : "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-100 rounded-tl-none"
                     }`}
                 style={{ fontSize: '12px' }}
@@ -181,7 +181,7 @@ const NovaMiniChat: React.FC = () => {
                 animate={{ scale: 1 }}
                 whileHover={{ scale: 1.05 }}
                 whileTap={{ scale: 0.95 }}
-                className={`fixed bottom-5 sm:bottom-16 right-4 p-2.5 rounded-full bg-orange-600 text-white shadow-lg 
+                className={`fixed bottom-5 sm:bottom-16 right-4 p-2.5 rounded-full bg-brand-600 text-white shadow-lg 
           flex items-center gap-2 group z-50 animate-pulse hover:animate-none group transition-all ${isChatOpen ? "hidden" : ""}`}
                 aria-label="Chat with Upgrade AI"
             >
@@ -200,7 +200,7 @@ const NovaMiniChat: React.FC = () => {
                         className="fixed bottom-5 sm:bottom-20 right-0 sm:w-full w-[96vw] mx-[2vw] sm:max-w-sm shadow-lg z-[1000] bg-white dark:bg-black  rounded-lg overflow-hidden border "
                         style={{ maxHeight: "calc(100vh - 120px)" }}
                     >
-                        <div className="border-b bg-gradient-to-r from-red-500 to-orange-500 text-white p-3">
+                        <div className="border-b bg-gradient-to-r from-red-500 to-brand-500 text-white p-3">
                             <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-4 ">
                                     <div className="w-6 h-6 rounded-full overflow-hidden">
@@ -278,7 +278,7 @@ const NovaMiniChat: React.FC = () => {
                                     whileTap={{ scale: 0.95 }}
                                     onClick={handleSendMessage}
                                     disabled={isLoading}
-                                    className="p-2 rounded-full bg-orange-600 text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                                    className="p-2 rounded-full bg-brand-600 text-white disabled:opacity-50 disabled:cursor-not-allowed"
                                 >
                                     <Send className="w-4 h-4" />
                                 </motion.button>

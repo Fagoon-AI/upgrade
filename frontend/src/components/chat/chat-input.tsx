@@ -126,7 +126,7 @@ const ChatInput = ({ history_id, handleSubmitInput }: { history_id: string, hand
     return (
         <div className="w-full max-w-4xl mx-auto px-4 pb-6 pt-2 flex flex-col">
             <div className="flex items-center w-full">
-                <div className="flex flex-col bg-white dark:bg-[#2E2E2E]/90 rounded-3xl flex-1">
+                <div className="flex flex-col bg-white dark:bg-gray-800/90 rounded-3xl flex-1">
                     <div className="flex flex-row">
                         <div className={`relative flex flex-1 items-center`}>
 

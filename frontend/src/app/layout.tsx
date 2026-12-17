@@ -1,29 +1,44 @@
-import { Suspense } from "react";
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
-import Sidebar from "@/components/Sidebar";
 import { TokenProvider } from "@/contexts/TokenContext";
 import { ThemeProvider } from "@/components/theme-provider";
-import ThemeToggle from "@/components/ThemeToggle";
 
-import { Quicksand } from "next/font/google";
+import { JetBrains_Mono, Sora } from "next/font/google";
 import Head from "next/head";
 import { ToastContainer } from "@/utils/toast";
 import { SelectedModelProvider } from "@/contexts/SelectedModelContext";
 import { TooltipProvider } from "@radix-ui/react-tooltip";
-import NovaMiniChat from "@/components/common/NovaMiniChat";
 import QueryProvider from "@/components/providers/QueryProvider";
-import { PoweredBy } from "@/components/common/PoweredBy";
+import AppShell from "@/components/shell/AppShell";
 
-const quickSand = Quicksand({
+// Both families are downloaded when the app is built and served from the app
+// itself, so nothing is fetched at run time and the desktop app works offline.
+// Sora: a clean geometric sans for prose. JetBrains Mono: for data and labels.
+const sans = Sora({
   subsets: ["latin"],
-  variable: "--font-plex-sans",
-  weight: ["400", "500", "700"], // Load necessary weights
+  variable: "--font-sans",
+  display: "swap",
+});
+
+const mono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-mono",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
   title: "Upgrade",
   description: "Upgrade to next level",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#06080e" },
+    { media: "(prefers-color-scheme: light)", color: "#f5f7fb" },
+  ],
 };
 
 export default function RootLayout({
@@ -32,7 +47,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning className={`${sans.variable} ${mono.variable}`}>
       <Head>
         <meta
           httpEquiv="Content-Security-Policy"
@@ -40,39 +55,19 @@ export default function RootLayout({
         />
 
       </Head>
-      <body className={`${quickSand.variable} antialiased `}>
-        {/* <GradientBackground /> */}
-
-        <QueryProvider>
-          <TokenProvider>
-            <SelectedModelProvider>
-              <TooltipProvider>
-                <div className="flex min-h-screen bg-gradient-to-r from-[#efefef] via-[#f7ece5]  to-[#fcefe7] dark:bg-gradient-to-t dark:from-[#191919] dark:to-[#191919]">
-                    <Suspense fallback={null}>
-                      <Sidebar />
-                    </Suspense>
-                  <div className="flex flex-col flex-1 h-screen overflow-y-auto">
-                    <div className="flex-1  slim-scrollbar">
-                      <ThemeProvider
-                        attribute="class"
-                        defaultTheme="dark"
-                        enableSystem
-                      >
-                        <ThemeToggle />
-                        {children}
-                        <PoweredBy className="fixed bottom-4 right-4 z-20 bg-[#0b0b0d]/50 backdrop-blur-sm px-3 py-1 rounded-full border border-zinc-800/40" />
-                        {/* <div className="fixed bottom-10 right-10">
-                          <NovaMiniChat />
-                        </div> */}
-                        <ToastContainer position="bottom-right" />
-                      </ThemeProvider>
-                    </div>
-                  </div>
-                </div>
-              </TooltipProvider>
-            </SelectedModelProvider>
-          </TokenProvider>
-        </QueryProvider>
+      <body className="antialiased">
+        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
+          <QueryProvider>
+            <TokenProvider>
+              <SelectedModelProvider>
+                <TooltipProvider>
+                  <AppShell>{children}</AppShell>
+                  <ToastContainer position="top-right" />
+                </TooltipProvider>
+              </SelectedModelProvider>
+            </TokenProvider>
+          </QueryProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

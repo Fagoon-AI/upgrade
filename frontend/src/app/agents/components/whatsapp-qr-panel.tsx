@@ -31,7 +31,7 @@ export function WhatsAppQRPanel({ agentId }: WhatsAppQRPanelProps) {
           {state === 'connecting' && <span className="inline-flex items-center text-sm text-yellow-500"><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Handshake in progress...</span>}
           {state === 'connected' && <span className="inline-flex items-center text-sm text-green-500 font-medium"><CheckCircle2 className="w-4 h-4 mr-2" /> Connected as {phoneNumber}</span>}
           {state === 'error' && <span className="inline-flex items-center text-sm text-red-500"><AlertCircle className="w-4 h-4 mr-2" /> {error || 'An error occurred'}</span>}
-          {state === 'disconnected' && <span className="inline-flex items-center text-sm text-orange-500"><AlertCircle className="w-4 h-4 mr-2" /> Session disconnected</span>}
+          {state === 'disconnected' && <span className="inline-flex items-center text-sm text-brand-500"><AlertCircle className="w-4 h-4 mr-2" /> Session disconnected</span>}
         </div>
       </div>
 

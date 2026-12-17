@@ -25,7 +25,7 @@ export function Loader({
 
   const loaderElement = (
     <div className={cn("flex flex-col items-center justify-center gap-3", containerClassName)}>
-      <Loader2 className={cn("animate-spin text-orange-600 dark:text-orange-500", sizeClasses[size], className)} />
+      <Loader2 className={cn("animate-spin text-brand-600 dark:text-brand-500", sizeClasses[size], className)} />
       {text && <p className="text-sm font-medium text-gray-500 dark:text-gray-400">{text}</p>}
     </div>
   );

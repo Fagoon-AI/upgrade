@@ -49,8 +49,8 @@ export default function ChatDropdown({
                     }
                 }}
                 className={`w-full px-3 py-[15px] rounded-3xl text-sm flex items-center justify-between transition-colors ${isActive
-                    ? "bg-[#2e2e2e] dark:bg-white text-white dark:text-black"
-                    : "hover:bg-gray-50 dark:hover:bg-[#2e2e2e]/50"
+                    ? "bg-gray-800 dark:bg-white text-white dark:text-black"
+                    : "hover:bg-gray-50 dark:hover:bg-gray-800/50"
                 } ${!isSidebarOpen && "justify-center"}`}
             >
                 <div className="flex items-center gap-2.5">

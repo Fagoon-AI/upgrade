@@ -190,7 +190,7 @@
 //                   value={url}
 //                   onChange={(e) => handleUrlChange(index, e.target.value)}
 //                   placeholder="Enter website URL"
-//                   className="flex-1 p-3 border border-gray-200 rounded-lg dark:bg-[#1a1a1a] dark:border-gray-600 dark:text-white"
+//                   className="flex-1 p-3 border border-gray-200 rounded-lg dark:bg-gray-900 dark:border-gray-600 dark:text-white"
 //                 />
 //                 {urls.length > 1 && (
 //                   <button
@@ -204,7 +204,7 @@
 //             ))}
 //             <button
 //               onClick={addUrlField}
-//               className="flex items-center gap-2 text-orange-500 hover:text-orange-600"
+//               className="flex items-center gap-2 text-brand-500 hover:text-brand-600"
 //             >
 //               <Plus className="w-4 h-4" />
 //               Add another URL
@@ -228,7 +228,7 @@
 //                   multiple
 //                 />
 //                 <button className="w-full p-3 border border-gray-200 rounded-lg text-left text-gray-500 dark:border-gray-600 dark:text-gray-400 flex items-center gap-2">
-//                   <Upload className="w-4 h-4 text-orange-500" />
+//                   <Upload className="w-4 h-4 text-brand-500" />
 //                   <span>Upload Files</span>
 //                   <span className="text-sm text-gray-400 ml-2">
 //                     PDF, DOCX file
@@ -286,7 +286,7 @@
 //               value={name}
 //               onChange={(e) => setName(e.target.value)}
 //               onKeyDown={(e) => e.key === "Enter" && setNextPressed(true)}
-//               className="rounded-l-lg p-3 flex-grow focus:ring-0 dark:bg-[#1a1a1a] dark:text-white"
+//               className="rounded-l-lg p-3 flex-grow focus:ring-0 dark:bg-gray-900 dark:text-white"
 //             />
 //             <button
 //               onClick={() => setNextPressed(true)}
@@ -394,7 +394,7 @@
 //                   }}
 //                   className={`p-4 rounded-lg border flex flex-col items-center justify-center gap-2 ${
 //                     selectedOption === option.id
-//                       ? "border-orange-500 text-orange-500"
+//                       ? "border-brand-500 text-brand-500"
 //                       : "border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-400"
 //                   }`}
 //                 >
@@ -408,7 +408,7 @@
 //           <button
 //             onClick={handleSubmit}
 //             disabled={isLoading}
-//             className="w-full p-3 bg-orange-500 text-white rounded-lg hover:bg-orange-600 disabled:bg-gray-300 disabled:cursor-not-allowed"
+//             className="w-full p-3 bg-brand-500 text-white rounded-lg hover:bg-brand-600 disabled:bg-gray-300 disabled:cursor-not-allowed"
 //           >
 //             {isLoading ? "Training..." : "Train Your AI"}
 //           </button>
@@ -599,7 +599,7 @@ const Main = ({ onClose }: { onClose: () => void }) => {
               value={name}
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && setNextPressed(true)}
-              className="rounded-l-lg p-3 flex-grow focus:ring-0 dark:bg-[#1a1a1a] dark:text-white"
+              className="rounded-l-lg p-3 flex-grow focus:ring-0 dark:bg-gray-900 dark:text-white"
             />
             <button
               onClick={() => setNextPressed(true)}
@@ -704,7 +704,7 @@ const Main = ({ onClose }: { onClose: () => void }) => {
                     value={url}
                     onChange={(e) => handleUrlChange(index, e.target.value)}
                     placeholder="Enter website URL"
-                    className="flex-1 p-3 border border-gray-200 rounded-lg dark:bg-[#1a1a1a] dark:border-gray-600 dark:text-white"
+                    className="flex-1 p-3 border border-gray-200 rounded-lg dark:bg-gray-900 dark:border-gray-600 dark:text-white"
                   />
                   {urls.length > 1 && (
                     <button
@@ -718,7 +718,7 @@ const Main = ({ onClose }: { onClose: () => void }) => {
               ))}
               <button
                 onClick={addUrlField}
-                className="flex items-center gap-2 text-orange-500 hover:text-orange-600"
+                className="flex items-center gap-2 text-brand-500 hover:text-brand-600"
               >
                 <Plus className="w-4 h-4" />
                 Add another URL
@@ -741,7 +741,7 @@ const Main = ({ onClose }: { onClose: () => void }) => {
                     multiple
                   />
                   <button className="w-full p-3 border border-gray-200 rounded-lg text-left text-gray-500 dark:border-gray-600 dark:text-gray-400 flex items-center gap-2">
-                    <Upload className="w-4 h-4 text-orange-500" />
+                    <Upload className="w-4 h-4 text-brand-500" />
                     <span>Upload Files</span>
                     <span className="text-sm text-gray-400 ml-2">
                       PDF, DOCX file
@@ -776,7 +776,7 @@ const Main = ({ onClose }: { onClose: () => void }) => {
           <button
             onClick={handleSubmit}
             disabled={isLoading}
-            className="w-full p-3 bg-orange-500 text-white rounded-lg hover:bg-orange-600 disabled:bg-gray-300 disabled:cursor-not-allowed"
+            className="w-full p-3 bg-brand-500 text-white rounded-lg hover:bg-brand-600 disabled:bg-gray-300 disabled:cursor-not-allowed"
           >
             {isLoading ? "Training..." : "Train Your AI"}
           </button>

@@ -105,7 +105,7 @@ const ChatEvalPage = () => {
             className={`w-full py-3 px-4 rounded-lg text-white font-medium transition-colors ${
               loading || !query.trim()
                 ? "bg-gray-400 cursor-not-allowed"
-                : "bg-gradient-to-r from-[#ec612c] to-[#f29571] hover:opacity-90"
+                : "bg-gradient-to-r from-brand-600 to-brand-500 hover:opacity-90"
             }`}
           >
             {loading ? (

@@ -50,7 +50,7 @@ const AgentChatMessage = ({ msg, isThinking }: { msg: IAgentMessage, isThinking?
                 <div className="flex flex-col gap-2 min-w-0">
                     {isThinking && (
                         <div className="flex items-center gap-2 text-muted-foreground animate-pulse mt-1">
-                            <GoDotFill className="text-orange-600 text-xl" />
+                            <GoDotFill className="text-brand-600 text-xl" />
                             <span className="text-sm font-medium">Agent is thinking...</span>
                         </div>
                     )}

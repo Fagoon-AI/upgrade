@@ -1,42 +1,26 @@
 "use client";
 
-import { AlertTriangle, Check, Loader2, Mic, ShieldAlert, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
-import type { Confirmation, Connection, LiveRequest, LiveStatus, LogItem, StepState } from "./useLiveSession";
+// The pieces a Live conversation is shown with, on the Live page and in the
+// assistant's panel on every other page.
 
-const STATUS_LABEL: Record<LiveStatus, string> = {
-  idle: "Ready",
-  listening: "Listening",
-  thinking: "Thinking",
-  acting: "Working",
-  speaking: "Speaking",
-  waiting: "Waiting for you",
-};
+import { AlertTriangle, Check, Loader2, Mic, ShieldAlert, ShieldQuestion, X } from "lucide-react";
+import { MOOD_TEXT } from "@/components/assistant/mood";
+import { cn } from "@/lib/utils";
+import type { AssistantMood, Confirmation, LiveRequest, LogItem, StepState } from "./session";
 
 /** One line: is the page connected, and what is the brain doing. */
-export function StatusPill({ connection, status }: { connection: Connection; status: LiveStatus }) {
-  const label =
-    connection === "open"
-      ? STATUS_LABEL[status]
-      : connection === "connecting"
-        ? "Connecting"
-        : connection === "signed-out"
-          ? "Signed out"
-          : "Reconnecting";
-  const busy = connection === "open" && status !== "idle";
+export function StatusPill({ mood, className }: { mood: AssistantMood; className?: string }) {
   return (
     <span
       data-testid="live-status"
-      className="inline-flex items-center gap-2 rounded-full bg-white dark:bg-[#2e2e2e] px-3 py-1 text-xs font-medium text-gray-700 dark:text-gray-200"
+      data-mood={mood}
+      className={cn(
+        "inline-flex items-center gap-2 rounded-full border border-hairline/10 bg-foreground/[0.03] px-3 py-1 font-mono text-[11px] uppercase tracking-[0.14em] text-foreground",
+        className,
+      )}
     >
-      <span
-        className={cn(
-          "h-2 w-2 rounded-full",
-          connection !== "open" ? "bg-gray-400" : busy ? "bg-[#F57646] animate-pulse" : "bg-emerald-500",
-        )}
-      />
-      {label}
+      <span aria-hidden className={cn("mood-dot", `mood-${mood}`)} />
+      {MOOD_TEXT[mood]}
     </span>
   );
 }
@@ -48,73 +32,100 @@ const STEP_NOTE: Partial<Record<StepState, string>> = {
 };
 
 function StepIcon({ state }: { state: StepState }) {
-  if (state === "running") return <Loader2 className="h-4 w-4 animate-spin text-[#F57646]" />;
-  if (state === "done") return <Check className="h-4 w-4 text-emerald-500" />;
-  if (state === "denied") return <ShieldAlert className="h-4 w-4 text-red-500" />;
-  return <X className={cn("h-4 w-4", state === "failed" ? "text-red-500" : "text-gray-400")} />;
+  if (state === "running") return <Loader2 className="h-3.5 w-3.5 animate-spin text-glow" />;
+  if (state === "done") return <Check className="h-3.5 w-3.5 text-emerald-400" />;
+  if (state === "denied") return <ShieldAlert className="h-3.5 w-3.5 text-red-400" />;
+  return <X className={cn("h-3.5 w-3.5", state === "failed" ? "text-red-400" : "text-muted-foreground")} />;
 }
 
-function Item({ item }: { item: LogItem }) {
+function Item({ item, last, answered = false }: { item: LogItem; last: boolean; answered?: boolean }) {
   if (item.kind === "say") {
-    return <div className="text-sm leading-relaxed text-gray-900 dark:text-gray-100">{item.text}</div>;
+    return <div className="py-1 text-[15px] leading-relaxed text-foreground">{item.text}</div>;
   }
   if (item.kind === "error") {
     return (
-      <div className="flex items-start gap-2 text-sm text-red-600 dark:text-red-400">
+      <div className="flex items-start gap-2 py-1 text-sm text-red-500 dark:text-red-400">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
         {item.message}
       </div>
     );
   }
-  const note = [STEP_NOTE[item.state], item.detail].filter(Boolean).join(": ");
+  // A step whose result is read out as the answer does not print it a second time.
+  const note = [STEP_NOTE[item.state], answered ? "" : item.detail].filter(Boolean).join(": ");
   return (
-    <div className="flex items-start gap-2 text-sm" data-step={item.n} data-state={item.state}>
-      <span className="mt-0.5 shrink-0">
+    <div className="relative flex items-start gap-3 py-1" data-step={item.n} data-state={item.state}>
+      {/* the rail that joins one step to the next */}
+      {!last && <span aria-hidden className="absolute left-[9px] top-6 h-[calc(100%-12px)] w-px bg-hairline/15" />}
+      <span
+        className={cn(
+          "relative mt-0.5 flex h-[19px] w-[19px] shrink-0 items-center justify-center rounded-full border bg-background",
+          item.state === "running" ? "border-glow/60 shadow-glow-sm" : "border-hairline/20",
+        )}
+      >
         <StepIcon state={item.state} />
       </span>
       <div className="min-w-0">
-        <code className="break-words font-mono text-[13px] text-gray-800 dark:text-gray-200">{item.command}</code>
-        {note && <div className="text-xs text-gray-500 dark:text-gray-400">{note}</div>}
+        {item.label ? (
+          <div className="text-sm leading-snug text-foreground/90" title={item.command}>
+            {item.label}
+          </div>
+        ) : (
+          <code className="break-words font-mono text-[12.5px] leading-snug text-foreground/90">{item.command}</code>
+        )}
+        {note && <div className="text-xs text-muted-foreground">{note}</div>}
       </div>
     </div>
   );
 }
 
 /** A request and everything that happened for it. */
-export function RequestCard({ request, running }: { request: LiveRequest; running: boolean }) {
+export function RequestCard({ request, running, compact = false }: { request: LiveRequest; running: boolean; compact?: boolean }) {
+  const steps = request.items.filter((item) => item.kind === "step");
+  const lastStep = steps[steps.length - 1];
+  const said = request.items.flatMap((item) => (item.kind === "say" ? [item.text] : []));
+  const answered = (item: LogItem) => item.kind === "step" && !!item.detail && said.some((text) => text.startsWith(item.detail as string));
   return (
     <article className="space-y-2" data-testid="live-request">
       {request.text && (
         <div className="flex justify-end">
-          <div className="flex max-w-[80%] items-start gap-2 rounded-3xl bg-white dark:bg-[#2e2e2e] px-4 py-2 text-sm text-gray-900 dark:text-gray-100">
-            {request.source === "voice" && <Mic className="mt-0.5 h-4 w-4 shrink-0 text-gray-400" aria-label="Spoken" />}
+          <div
+            className={cn(
+              "flex max-w-[85%] items-start gap-2 rounded-2xl rounded-br-md border border-hairline/10 bg-foreground/[0.05] px-3.5 py-2 text-foreground",
+              compact ? "text-[13px]" : "text-sm",
+            )}
+          >
+            {request.source === "voice" && <Mic className="mt-0.5 h-3.5 w-3.5 shrink-0 text-glow" aria-label="Spoken" />}
             <span>{request.text}</span>
           </div>
         </div>
       )}
       {(request.items.length > 0 || request.done || running) && (
-        <div className="space-y-2 rounded-2xl border border-gray-200 dark:border-gray-800 bg-white/60 dark:bg-[#2e2e2e]/50 px-4 py-3">
+        <div className={cn("rounded-2xl rounded-tl-md border border-hairline/10 bg-surface/60", compact ? "px-3 py-2" : "px-4 py-3")}>
           {request.items.map((item, index) => (
-            <Item key={item.kind === "step" ? `step-${item.n}` : index} item={item} />
+            <Item key={item.kind === "step" ? `step-${item.n}` : index} item={item} last={item === lastStep} answered={answered(item)} />
           ))}
           {running && !request.items.some((item) => item.kind === "step" && item.state === "running") && (
-            <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
-              <Loader2 className="h-4 w-4 animate-spin" />
+            <div className="flex items-center gap-2 py-1 text-sm text-muted-foreground">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-glow" />
               Working…
             </div>
           )}
-          {request.done && (
+          {/* The summary of an answered question is the answer itself: it is not printed twice. */}
+          {request.done && !request.items.some((item) => item.kind === "say" && item.text === request.done?.summary) && (
             <div
               data-testid="live-done"
-              // The summary of an answered question is the answer itself: don't print it twice.
-              hidden={request.items.some((item) => item.kind === "say" && item.text === request.done?.summary)}
               className={cn(
-                "text-xs",
-                request.items.length > 0 && "border-t border-gray-200 dark:border-gray-800 pt-2",
-                request.done.ok ? "text-gray-500 dark:text-gray-400" : "text-red-600 dark:text-red-400",
+                "flex items-start gap-2 text-xs leading-relaxed",
+                request.items.length > 0 && "mt-2 border-t border-hairline/10 pt-2",
+                request.done.ok ? "text-muted-foreground" : "text-red-500 dark:text-red-400",
               )}
             >
-              {request.done.summary || (request.done.ok ? "Done." : "Not finished.")}
+              {request.done.ok ? (
+                <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500 dark:text-emerald-400" />
+              ) : (
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>{request.done.summary || (request.done.ok ? "Done." : "Not finished.")}</span>
             </div>
           )}
         </div>
@@ -124,28 +135,48 @@ export function RequestCard({ request, running }: { request: LiveRequest; runnin
 }
 
 /** The brain asks before a risky action. Any of the user's clients may answer. */
-export function ConfirmPrompt({ confirmation, onAnswer }: { confirmation: Confirmation; onAnswer: (ok: boolean) => void }) {
+export function ConfirmPrompt({
+  confirmation,
+  onAnswer,
+  className,
+}: {
+  confirmation: Confirmation;
+  onAnswer: (ok: boolean) => void;
+  className?: string;
+}) {
   return (
     <div
       role="alertdialog"
       aria-label="Allow this action?"
       data-testid="live-confirm"
-      className="mb-3 flex flex-col gap-3 rounded-2xl border border-[#F57646]/60 bg-white dark:bg-[#2e2e2e] p-4 sm:flex-row sm:items-center sm:justify-between"
+      className={cn(
+        "flex flex-col gap-3 rounded-2xl border border-amber-400/50 bg-amber-400/[0.07] p-4 shadow-[0_0_30px_-12px_hsl(var(--warning)/0.7)] sm:flex-row sm:items-center sm:justify-between",
+        className,
+      )}
     >
-      <div className="min-w-0">
-        <div className="text-sm font-semibold text-gray-900 dark:text-gray-100">Allow this action?</div>
-        <code className="break-words font-mono text-[13px] text-gray-800 dark:text-gray-200">{confirmation.command}</code>
-        {confirmation.reason && (
-          <div className="text-xs text-gray-500 dark:text-gray-400">Asking because it {confirmation.reason}.</div>
-        )}
+      <div className="flex min-w-0 items-start gap-3">
+        <ShieldQuestion className="mt-0.5 h-5 w-5 shrink-0 text-amber-500 dark:text-amber-300" />
+        <div className="min-w-0">
+          <div className="text-sm font-semibold text-foreground">Allow this action?</div>
+          <code className="break-words font-mono text-[12.5px] text-foreground/90">{confirmation.command}</code>
+          {confirmation.reason && <div className="text-xs text-muted-foreground">Asking because it {confirmation.reason}.</div>}
+        </div>
       </div>
       <div className="flex shrink-0 gap-2">
-        <Button variant="outline" onClick={() => onAnswer(false)}>
+        <button
+          type="button"
+          onClick={() => onAnswer(false)}
+          className="h-9 rounded-lg border border-hairline/20 px-3 text-sm font-medium text-foreground transition hover:bg-foreground/5"
+        >
           Don&apos;t allow
-        </Button>
-        <Button className="bg-[#F57646] text-white hover:bg-[#e0663a]" onClick={() => onAnswer(true)}>
+        </button>
+        <button
+          type="button"
+          onClick={() => onAnswer(true)}
+          className="h-9 rounded-lg bg-amber-400 px-4 text-sm font-semibold text-black transition hover:bg-amber-300"
+        >
           Allow
-        </Button>
+        </button>
       </div>
     </div>
   );
@@ -157,11 +188,13 @@ export function MicButton({
   disabled,
   onStart,
   onStop,
+  className,
 }: {
   recording: boolean;
   disabled: boolean;
   onStart: () => void;
   onStop: () => void;
+  className?: string;
 }) {
   const isTalkKey = (key: string) => key === " " || key === "Enter";
   return (
@@ -186,13 +219,14 @@ export function MicButton({
       onBlur={onStop}
       onContextMenu={(event) => event.preventDefault()}
       className={cn(
-        "shrink-0 touch-none select-none rounded-full p-2 transition disabled:cursor-not-allowed disabled:opacity-50",
+        "flex h-10 w-10 shrink-0 touch-none select-none items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-50",
         recording
-          ? "bg-red-500 text-white ring-4 ring-red-500/30"
-          : "text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-zinc-700",
+          ? "bg-glow text-black shadow-glow"
+          : "border border-hairline/15 text-muted-foreground hover:border-glow/50 hover:text-foreground",
+        className,
       )}
     >
-      <Mic className="h-5 w-5" />
+      <Mic className="h-[18px] w-[18px]" />
     </button>
   );
 }

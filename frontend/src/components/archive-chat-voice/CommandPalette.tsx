@@ -75,7 +75,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search commands..."
-              className="w-full px-4 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500"
+              className="w-full px-4 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
               autoFocus
             />
           </div>
@@ -94,7 +94,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     onClick={() => handleCommandSelect(command)}
                     className="w-full px-4 py-2 text-left hover:bg-gray-100 flex items-center gap-3"
                   >
-                    <span className="text-orange-500">{command.icon}</span>
+                    <span className="text-brand-500">{command.icon}</span>
                     <div>
                       <div className="font-medium">{command.name}</div>
                       <div className="text-sm text-gray-500">

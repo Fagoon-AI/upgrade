@@ -10,8 +10,8 @@ export function WhatsAppDisclaimer({ onAccept }: WhatsAppDisclaimerProps) {
   const [accepted, setAccepted] = useState(false);
 
   return (
-    <div className="rounded-lg border border-orange-500/30 bg-orange-500/10 p-5 space-y-4">
-      <div className="flex items-center space-x-2 text-orange-600 dark:text-orange-500">
+    <div className="rounded-lg border border-brand-500/30 bg-brand-500/10 p-5 space-y-4">
+      <div className="flex items-center space-x-2 text-brand-600 dark:text-brand-500">
         <AlertTriangle className="h-5 w-5" />
         <h4 className="font-semibold text-lg">Important Disclaimer</h4>
       </div>

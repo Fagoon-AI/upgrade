@@ -30,9 +30,11 @@ interface DeployAgentModalProps {
     onClose: () => void
     agentId: string
     agentName: string
+    /** Open on WhatsApp's QR code method (the assistant sent the user here to link a phone). */
+    startWithQr?: boolean
 }
 
-export function DeployAgentModal({ isOpen, onClose, agentId, agentName }: DeployAgentModalProps) {
+export function DeployAgentModal({ isOpen, onClose, agentId, agentName, startWithQr = false }: DeployAgentModalProps) {
     const [activeTab, setActiveTab] = useState("whatsapp")
     const [copiedStates, setCopiedStates] = useState<{ [key: string]: boolean }>({})
     const queryClient = useQueryClient()
@@ -45,6 +47,13 @@ export function DeployAgentModal({ isOpen, onClose, agentId, agentName }: Deploy
     // WhatsApp QR states
     const [whatsappMethod, setWhatsappMethod] = useState<'meta' | 'qr'>('meta')
     const [whatsappDisclaimerAccepted, setWhatsappDisclaimerAccepted] = useState(false)
+
+    useEffect(() => {
+        if (isOpen && startWithQr) {
+            setActiveTab("whatsapp")
+            setWhatsappMethod('qr')
+        }
+    }, [isOpen, startWithQr])
 
     // API tab states
     const [revealApiKey, setRevealApiKey] = useState(false)

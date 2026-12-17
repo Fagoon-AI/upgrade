@@ -71,7 +71,7 @@ export const ChatArea = forwardRef<
         };
 
         return (
-            <div className="rounded-3xl bg-white dark:bg-[#2E2E2E]/90 flex flex-col flex-1">
+            <div className="rounded-3xl bg-white dark:bg-gray-800/90 flex flex-col flex-1">
                 {selectedFile && (
                     <div className="px-4 pt-4">
                         <FilePreview file={selectedFile} onRemove={onRemoveFile} />
@@ -99,7 +99,7 @@ export const ChatArea = forwardRef<
                         <button
                             onClick={()=>enhancePromptMutation.mutate(value)}
                             disabled={disabled || enhancePromptMutation.isPending}
-                            className="p-2 shrink-0 text-orange-600 hover:bg-gray-100 dark:hover:bg-zinc-700 rounded-full transition disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="p-2 shrink-0 text-brand-600 hover:bg-gray-100 dark:hover:bg-zinc-700 rounded-full transition disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                             <AiOutlineThunderbolt className="w-5 h-5" />
                         </button>
