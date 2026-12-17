@@ -6,6 +6,34 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ---
 
+## [2.2.0] - 2026-12-17
+
+### Added
+*   **The assistant on standby**: Live now waits for "Hey" and the name you give it, takes what you say until you pause, and keeps listening for a few seconds after it answers. It has a profile (its name, what it calls you, its manner, its voice) and two bundled voices. See `docs/live.md`.
+*   **The assistant works inside Upgrade**: "build me a workflow that connects WhatsApp and YouTube", "create an agent called Max", "run the daily digest workflow" and "put Max on WhatsApp" are done through Upgrade's own API as the signed-in user. They need no model, so they also work offline.
+*   **First run**: signing in lands on Live, and a first visit sets up the assistant (names, voice, model, microphone check).
+*   **New look**: a dark redesign of the whole web app with a navigation rail, a status bar that shows what the assistant is doing, a command palette (Ctrl+K), and the assistant as an orb on every page.
+*   **Native companion**: the part of Live that sees and controls Windows is now a small Rust program (`desktop/native`, `upgrade.exe`). The Python companion stays installed as a fallback (`UPGRADE_COMPANION=python`).
+*   **Pair a phone**: the desktop app shows a code that Upgrade for iPhone scans. The phone talks to a second, TLS-only port on the local network (8443; `UPGRADE_PHONE_PORT=0` turns it off) that answers only pairing and paired phones.
+*   **Upgrade for iPhone** (`ios/`): a remote for the assistant, built and installed with xtool. Not yet built with Apple's SDK or run on a phone; see `ios/README.md`.
+*   **WhatsApp gateway** (`whatsapp-bridge/`): linking an agent to WhatsApp by QR code no longer needs a separate Evolution API server. A linked number can start a workflow, and a new workflow step sends WhatsApp messages. This uses the WhatsApp Web protocol, not the official Business API.
+*   **Claude models**: a model list to pick from and a Test button in Add Model; `GET /llm-models/catalog` and `POST /llm-models/test`.
+
+### Fixed
+*   **Claude models did not work**: every request failed before it reached Anthropic, because the connector sent settings the current SDK and models reject. The connector was rewritten for current models. Requires `anthropic>=2.21`.
+*   **WhatsApp QR code never appeared**: the page connected after the code had already been sent. The last code and status are now replayed, and a failed start reports its reason.
+*   **Failed workflow runs showed no error**: the reason of a failed, paused or cancelled run was never saved.
+*   **Local model answered with noise while the microphone was on** (processors with AMX): the chat engine now runs on a thread of its own, and one local model runs at a time.
+*   **A WhatsApp contact got a new conversation for every message.**
+*   **Sign-in forms**: a click before the page was ready could put the password in the address bar. The forms now post.
+
+### Changed
+*   **Sign-in required**: `POST /whatsapp-session/start` (and ownership of the agent) and `GET /live/status`. The WhatsApp update socket needs a short-lived ticket, and the WhatsApp webhook needs a token (`WHATSAPP_WEBHOOK_TOKEN_REQUIRED=false` turns that check off for an existing Evolution API setup).
+*   **Voices**: the bundled voice "Amy" was replaced by "John" and "Cori", which are trained on public-domain recordings.
+*   **Windows installer**: bundles the native companion, the WhatsApp gateway, the two voices and the wake-word model.
+
+---
+
 ## [2.1.7] - 2026-06-22
 
 ### Fixed

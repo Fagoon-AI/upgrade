@@ -31,6 +31,11 @@
 > **Using Claude?** The [MCP connector](upgrade_mcp/README.md) lets Claude Desktop and Claude Code
 > chat with Upgrade's models, talk to your agents, run workflows and search your knowledge base.
 
+> **Rather talk to it?** Upgrade has an assistant you name yourself. Say "Hey" and its name, and it
+> controls the apps on your Windows computer, builds workflows and agents when you ask, and answers
+> questions, with a cloud model or fully offline. See [docs/live.md](docs/live.md). It also runs on
+> your phone: [Upgrade for iPhone](ios/README.md).
+
 ### Install & Run
 
 ```bash

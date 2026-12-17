@@ -11,7 +11,8 @@ It contains:
 | Frontend | The Next.js app as a standalone Node.js server |
 | Database | Postgres 16 with pgvector, from the [`pgserver`](https://pypi.org/project/pgserver/) wheel |
 | Local AI | [llama.cpp](https://github.com/ggml-org/llama.cpp), run inside the backend on the CPU (it picks the fastest build for your processor; no separate model server), with the chat model **Qwen2.5 1.5B Instruct** (Q4_K_M, ~1 GB) and **nomic-embed-text** (~140 MB) for the knowledge base, preinstalled. The Linux build also carries **Qwen3 0.6B** (Q4_K_M, ~400 MB; about twice as fast, a little less accurate); the Windows installer leaves it out to stay under NSIS's 2 GB limit (`FAST_MODEL` in `build.sh`) |
-| Live | Offline speech (Whisper base and a Piper voice, ~210 MB, run with sherpa-onnx) and the companion that sees and controls Windows apps (`desktop/companion`); see `docs/live.md` |
+| Live | The assistant: offline speech (Whisper base, two Piper voices and the wake word, run with sherpa-onnx) and the companion that sees and controls Windows apps, a small native program (`desktop/native`; the Python one in `desktop/companion` is installed as a fallback); see [docs/live.md](../docs/live.md) |
+| WhatsApp | The gateway that links an agent to a WhatsApp account by QR code (`whatsapp-bridge`), run on the bundled Node.js |
 
 Download size is about 2.0 GB; it uses about 3.4 GB on disk once installed, plus your data.
 
@@ -55,9 +56,23 @@ knowledge base. To set it up, choose **Start menu → Upgrade → Connect Upgrad
 Claude**, then restart Claude Desktop. For Claude Code, run the command that window
 shows. See [upgrade_mcp/README.md](../upgrade_mcp/README.md) for details.
 
-Everything listens on `127.0.0.1` only, so other computers can't reach it. To reach it
-from elsewhere, see [docs/cloudflare-tunnel.md](../docs/cloudflare-tunnel.md) (change
-the admin password first).
+### Talk to it, and use it from your phone
+
+The assistant is on every page (the orb in the corner) and on the **Live** page. Say
+"Hey" and its name, or hold Ctrl+Win anywhere in Windows, and ask: it controls the app
+in front of you, builds workflows and agents, and answers questions. See
+[docs/live.md](../docs/live.md).
+
+**Pair a phone** on the Live page shows a code for Upgrade for iPhone
+([ios/README.md](../ios/README.md)). The phone then talks to the same assistant.
+
+Everything listens on `127.0.0.1` only, so other computers can't reach it, with one
+exception: once you pair a phone, a second port (8443) accepts connections from your
+local network. It answers only a pairing code and paired phones, over TLS; the rest of
+Upgrade is not reachable through it. Windows asks once whether to allow it. Set
+`UPGRADE_PHONE_PORT=0` to switch pairing off. To reach Upgrade from elsewhere, see
+[docs/cloudflare-tunnel.md](../docs/cloudflare-tunnel.md) (change the admin password
+first).
 
 Your data (database, settings, logs) is kept in `%LOCALAPPDATA%\Upgrade`, so it
 survives updates. Uninstalling asks whether to delete it.
