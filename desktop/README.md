@@ -14,7 +14,7 @@ It contains:
 | Live | The assistant: offline speech (Whisper base, two Piper voices and the wake word, run with sherpa-onnx) and the companion that sees and controls Windows apps, a small native program (`desktop/native`; the Python one in `desktop/companion` is installed as a fallback); see [docs/live.md](../docs/live.md) |
 | WhatsApp | The gateway that links an agent to a WhatsApp account by QR code (`whatsapp-bridge`), run on the bundled Node.js |
 
-Download size is about 2.0 GB; it uses about 3.4 GB on disk once installed, plus your data.
+Download size is about 2.1 GB; it uses about 3.5 GB on disk once installed, plus your data.
 
 ## Install and use
 
