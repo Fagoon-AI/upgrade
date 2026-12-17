@@ -262,6 +262,10 @@ class Launcher:
             "FALLBACK_MODEL_NAME": BUNDLED_MODEL,
             "OLLAMA_EMBEDDING_MODEL": EMBEDDING_MODEL,
             "LIVE_COMPANION_SECRET": self.live_secret,
+            # Where a paired phone connects, on the local network. The port opens
+            # only once a phone is being paired (src/services/live/pairing.py).
+            # UPGRADE_PHONE_PORT=0 turns pairing off.
+            "LIVE_PHONE_PORT": os.environ.get("UPGRADE_PHONE_PORT", "8443"),
             # Local services must never go through a system or corporate proxy.
             "NO_PROXY": "127.0.0.1,localhost",
             "no_proxy": "127.0.0.1,localhost",

@@ -135,6 +135,14 @@ export default function PairPhoneDialog({
               {pairing.addresses.length > 0 && (
                 <div className="mt-2 break-all font-mono text-[11px] text-muted-foreground">{pairing.addresses.join(" · ")}</div>
               )}
+              {pairing.fingerprint && (
+                <details className="mt-2 text-left text-[11px] text-muted-foreground">
+                  <summary className="cursor-pointer text-center">Typing it in? Compare this with the phone</summary>
+                  <div className="mt-1 break-all text-center font-mono" data-testid="pair-fingerprint">
+                    {(pairing.fingerprint.match(/.{1,4}/g) ?? []).join(" ")}
+                  </div>
+                </details>
+              )}
             </div>
           )}
           {(failed || expired) && (

@@ -201,9 +201,14 @@ async def lifespan(app: FastAPI):
     from src.api.v1.routers import whatsapp
     asyncio.create_task(whatsapp.restore_sessions(app))
 
+    # Phones paired with the desktop app find it again after a restart
+    from src.services.live import pairing
+    asyncio.create_task(pairing.open_door_if_paired(app, system_setting.API_V1_STR))
+
     yield
 
     logger.info("Application shutting down...")
+    await pairing.close_door()
     try:
         await whatsapp.shutdown()
     except Exception as e:
