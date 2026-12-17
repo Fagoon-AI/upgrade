@@ -1,0 +1,6 @@
+# Upgrade for iPhone, built and installed with xtool (https://xtool.sh).
+# See README.md in this folder for the steps.
+version: 1
+bundleID: ai.fagoon.upgrade
+infoPath: Info.plist
+iconPath: Resources/AppIcon.png

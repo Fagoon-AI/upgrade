@@ -1,0 +1,10 @@
+.DS_Store
+/.build
+/Packages
+/xtool
+xcuserdata/
+DerivedData/
+.swiftpm/
+.bsp/
+.sourcekit-lsp/
+.netrc

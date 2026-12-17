@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDisplayName</key>
+    <string>Upgrade</string>
+    <key>CFBundleShortVersionString</key>
+    <string>2.2.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+
+    <!-- Why the app asks for each permission. iOS shows these to the user. -->
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Upgrade uses the microphone so that you can talk to your assistant.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Upgrade uses the camera to scan the pairing code on your computer.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Upgrade reaches the assistant on your own computer over your Wi-Fi network.</string>
+
+    <!-- A paired computer is reached at its address on the local network. -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+
+    <!-- The pairing code is an upgrade:// link, so the Camera app can open it too. -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>ai.fagoon.upgrade.pair</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>upgrade</string>
+            </array>
+        </dict>
+    </array>
+
+    <!-- iPhone, upright, always dark. -->
+    <key>UIDeviceFamily</key>
+    <array>
+        <integer>1</integer>
+    </array>
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+    </array>
+    <key>UIUserInterfaceStyle</key>
+    <string>Dark</string>
+
+    <!-- Only the system's own TLS is used. -->
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
+</dict>
+</plist>
