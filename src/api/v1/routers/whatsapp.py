@@ -196,6 +196,55 @@ async def stop_session(agent_id: str, request: Request):
 # WEBSOCKET FOR LIVE QR STREAMING
 # ==========================================
 
+WORKFLOW_KEY = "whatsapp_workflow_id"  # in an agent's config: the workflow its WhatsApp messages start
+
+
+@whatsapp_router.get("/linked")
+async def linked_numbers(request: Request):
+    """The signed-in user's WhatsApp links: one per agent that was deployed there."""
+    user = getattr(request.state, "user", None)
+    if not user:
+        raise AppError("Sign in first.", status_code=status.HTTP_401_UNAUTHORIZED)
+    async with request.app.state.postgres_manager.get_session() as db_session:
+        rows = await db_session.execute(select(WhatsAppSession).where(WhatsAppSession.user_id == user.id))
+        services = PostgresServices(db_session)
+        links = []
+        for session in rows.scalars().all():
+            agent = await services.get_agent_by_id(session.agent_id)
+            links.append({
+                "agent_id": str(session.agent_id),
+                "state": session.state,
+                "phone_number": session.phone_number,
+                "workflow_id": ((agent.config or {}).get(WORKFLOW_KEY) if agent else None),
+            })
+    return {"success": True, "data": links}
+
+
+@whatsapp_router.put("/{agent_id}/workflow")
+async def set_workflow(agent_id: str, request: Request, body: dict):
+    """Make messages to this agent's WhatsApp number start a workflow instead of
+    being answered by the agent. {"workflow_id": null} gives them back to the agent."""
+    agent = await _owned_agent(request, agent_id)
+    workflow_id = body.get("workflow_id")
+    if workflow_id:
+        try:
+            workflow_id = str(uuid.UUID(str(workflow_id)))
+        except ValueError:
+            raise AppError("Workflow not found.", status_code=status.HTTP_404_NOT_FOUND)
+        from src.services.live.studio import StudioError, Upgrade
+
+        try:  # asked as the user: only a workflow of theirs can be linked
+            await Upgrade(request.app, str(request.state.user.id)).get(f"/workflows/{workflow_id}")
+        except StudioError:
+            raise AppError("Workflow not found.", status_code=status.HTTP_404_NOT_FOUND)
+    config = {k: v for k, v in (agent.config or {}).items() if k != WORKFLOW_KEY}
+    if workflow_id:
+        config[WORKFLOW_KEY] = workflow_id
+    async with request.app.state.postgres_manager.get_session() as db_session:
+        await PostgresServices(db_session).update_agent(agent.id, {"config": config})
+    return {"success": True, "data": {"agent_id": str(agent.id), "workflow_id": workflow_id or None}}
+
+
 @whatsapp_router.websocket("/ws/{session_id}")
 async def websocket_session_relay(websocket: WebSocket, session_id: str):
     """The page connects here, with the session_id it got from /start, to see
@@ -234,7 +283,32 @@ def _conversation_cache(app_state: Any):
     return _conversations
 
 
-async def process_whatsapp_message(agent_id: str, remote_jid: str, text: str, app_state: Any, sender: str = None):
+async def _start_linked_workflow(app, agent_id: str, remote_jid: str, text: str, sender: Optional[str]) -> bool:
+    """Hand the message to the workflow this number is linked to, if any."""
+    if app is None:
+        return False
+    try:
+        async with app.state.postgres_manager.get_session() as db_session:
+            agent = await PostgresServices(db_session).get_agent_by_id(uuid.UUID(agent_id.removeprefix("agent-")))
+        workflow_id = (agent.config or {}).get(WORKFLOW_KEY) if agent else None
+        if not workflow_id:
+            return False
+        from src.services.live.studio import Upgrade
+
+        await Upgrade(app, str(agent.user_id)).post(f"/executions/{workflow_id}/run", {"initial_input": {
+            "message": text, "from": remote_jid, "sender": sender or remote_jid, "agent_id": str(agent.id),
+            "channel": "whatsapp",
+        }})
+        return True
+    except Exception as e:  # noqa: BLE001 - the agent answers instead
+        logger.warning(f"WhatsApp message did not start the linked workflow: {e}")
+        return False
+
+
+async def process_whatsapp_message(agent_id: str, remote_jid: str, text: str, app_state: Any, sender: str = None,
+                                   app: Any = None):
+    if await _start_linked_workflow(app, agent_id, remote_jid, text, sender):
+        return
     try:
         from src.services.channel_adapter.webhook_gateway import WebhookGatewayService
         from src.services.agents.chat_orchestrator import ChatOrchestrator
@@ -380,7 +454,8 @@ async def evolution_webhook(
                 remote_jid=remote_jid, 
                 text=text, 
                 app_state=request.app.state,
-                sender=sender
+                sender=sender,
+                app=request.app,
             )
 
     return {"status": "received"}

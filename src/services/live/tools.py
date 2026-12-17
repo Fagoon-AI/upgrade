@@ -23,6 +23,7 @@ class ToolContext:
     user_id: str | None = None
     app_state: Any = None
     navigate: Callable[[str], Awaitable[None]] | None = None  # show a page of the web app
+    app: Any = None  # the ASGI app, for Upgrade's own API (studio.py)
 
 
 @dataclass

@@ -305,6 +305,7 @@ from src.services.workflow_engine.nodes.trigger_schedule import ScheduleTriggerN
 from src.services.workflow_engine.nodes.tool_notion import NotionNode
 from src.services.workflow_engine.nodes.tool_discord import DiscordNode
 from src.services.workflow_engine.nodes.tool_twilio import TwilioNode
+from src.services.workflow_engine.nodes.tool_whatsapp import WhatsAppNode
 
 # Register all nodes (existing pattern)
 NodeRegistry.register(StartNode)
@@ -333,6 +334,7 @@ NodeRegistry.register(ScheduleTriggerNode)
 NodeRegistry.register(NotionNode)
 NodeRegistry.register(DiscordNode)
 NodeRegistry.register(TwilioNode)
+NodeRegistry.register(WhatsAppNode)
 
 
 # CONVENIENCE FUNCTIONS

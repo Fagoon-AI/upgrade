@@ -230,7 +230,7 @@ def test_the_webhook_takes_only_the_gateway(app):
 def test_a_message_reaches_the_agent_and_the_answer_goes_back(app, monkeypatch):
     seen = []
 
-    async def answer(agent_id, remote_jid, text, app_state, sender=None):
+    async def answer(agent_id, remote_jid, text, app_state, sender=None, app=None):
         seen.append((agent_id, remote_jid, text))
 
     monkeypatch.setattr(whatsapp, "process_whatsapp_message", answer)
@@ -401,3 +401,64 @@ async def test_without_a_gateway_the_reason_is_given(monkeypatch):
     monkeypatch.setattr(whatsapp_bridge, "bridge_dir", lambda: None)
     with pytest.raises(whatsapp_bridge.GatewayUnavailable, match="no WhatsApp gateway"):
         await whatsapp_bridge.Bridge().ensure_running()
+
+
+async def test_a_number_linked_to_a_workflow_hands_its_messages_to_it(monkeypatch):
+    """With a workflow linked, the message starts a run as the agent's owner
+    (with who wrote and to which number); without one, or when the run cannot
+    start, the agent answers as before."""
+    import uuid as _uuid
+
+    from src.services.live import studio
+
+    agent_id, owner = str(_uuid.uuid4()), str(_uuid.uuid4())
+
+    class Agent:
+        id, user_id, config = _uuid.UUID(agent_id), _uuid.UUID(owner), {whatsapp.WORKFLOW_KEY: "wf-9"}
+
+    class Services:
+        def __init__(self, session):
+            pass
+
+        async def get_agent_by_id(self, wanted):
+            return Agent if str(wanted) == agent_id else None
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class App:
+        class state:  # noqa: N801 - stands in for app.state
+            class postgres_manager:  # noqa: N801
+                @staticmethod
+                def get_session():
+                    return Session()
+
+    started = []
+
+    class FakeUpgrade:
+        def __init__(self, app, user_id):
+            self.user_id = user_id
+
+        async def post(self, path, body=None):
+            if Agent.config[whatsapp.WORKFLOW_KEY] == "gone":
+                raise studio.StudioError("Workflow not found")
+            started.append((self.user_id, path, body))
+
+    monkeypatch.setattr(whatsapp, "PostgresServices", Services)
+    monkeypatch.setattr(studio, "Upgrade", FakeUpgrade)
+
+    assert await whatsapp._start_linked_workflow(App, f"agent-{agent_id}", "4477@s.whatsapp.net", "Hello?", "me@s.whatsapp.net")
+    assert started == [(owner, "/executions/wf-9/run", {"initial_input": {
+        "message": "Hello?", "from": "4477@s.whatsapp.net", "sender": "me@s.whatsapp.net", "agent_id": agent_id,
+        "channel": "whatsapp"}})]
+
+    Agent.config = {whatsapp.WORKFLOW_KEY: "gone"}   # the workflow was deleted: the agent answers
+    assert not await whatsapp._start_linked_workflow(App, agent_id, "4477@s.whatsapp.net", "Hello?", None)
+    Agent.config = {}                                # nothing linked
+    assert not await whatsapp._start_linked_workflow(App, agent_id, "4477@s.whatsapp.net", "Hello?", None)
+    assert not await whatsapp._start_linked_workflow(None, agent_id, "4477@s.whatsapp.net", "Hello?", None)
+    assert len(started) == 1

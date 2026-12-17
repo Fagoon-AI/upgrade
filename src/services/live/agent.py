@@ -161,9 +161,18 @@ class Agent:
             if command.kind == "tool":
                 await events.emit({"type": "step", "n": n, "command": text, "state": "running", "detail": ""})
                 result = await tools.run(command.target, command.text, self.context)
+                failed = result.startswith("error:")
                 out.steps.append(f"{text} -> {result}")
-                await events.emit({"type": "step", "n": n, "command": text, "state": "done", "detail": result[:200]})
+                await events.emit({"type": "step", "n": n, "command": text, "state": "failed" if failed else "done",
+                                   "detail": result[:200]})
                 last = command
+                if not planned_by_model:  # asked for by name ("build me a workflow..."): the result is the answer
+                    if failed:
+                        return await self._fail(out, f"I couldn't do that: {result[6:].strip().rstrip('.')}.")
+                    out.said.append(result)
+                    await events.say(result)
+                    out.ok, out.summary = True, result
+                    return
                 continue
 
             if self.computer is None:

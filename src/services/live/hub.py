@@ -163,8 +163,8 @@ class HubEvents:
 
 
 class Hub:
-    def __init__(self, key: str, app_state: Any = None) -> None:
-        self.key, self.app_state = key, app_state
+    def __init__(self, key: str, app_state: Any = None, app: Any = None) -> None:
+        self.key, self.app_state, self.app = key, app_state, app
         self.clients: set[Client] = set()
         self.computer: Client | None = None
         self.pending: dict[str, asyncio.Future] = {}
@@ -510,7 +510,8 @@ class Hub:
             computer = RemoteComputer(self, self.computer) if self.computer is not None else None
             agent = Agent(brain, computer, events,
                           settings=Settings(confirmations=self.settings["confirmations"]),
-                          context=tools.ToolContext(user_id=self.user_id, app_state=self.app_state, navigate=events.navigate),
+                          context=tools.ToolContext(user_id=self.user_id, app_state=self.app_state,
+                                                    navigate=events.navigate, app=self.app),
                           earlier=self.earlier, answers=self.answers, intro=profiles.introduction(self.profile))
             outcome = await agent.run(text)
             self.earlier = (self.earlier + [f"{text} -> {outcome.summary}"])[-MEMORY:]
@@ -579,11 +580,13 @@ def companion_secret() -> str:
     return os.environ.get("LIVE_COMPANION_SECRET", "")
 
 
-def hub_for(user_id: str | None, app_state: Any = None) -> Hub:
+def hub_for(user_id: str | None, app_state: Any = None, app: Any = None) -> Hub:
     """In the desktop app (a companion secret is set) everyone shares the
     machine's hub; on a server each user has their own."""
     key = LOCAL if companion_secret() else str(user_id or uuid.uuid4())
     hub = _hubs.get(key)
     if hub is None:
-        hub = _hubs[key] = Hub(key, app_state)
+        hub = _hubs[key] = Hub(key, app_state, app)
+    elif hub.app is None and app is not None:
+        hub.app = app
     return hub

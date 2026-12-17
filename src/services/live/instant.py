@@ -12,6 +12,7 @@ import datetime as _dt
 import re
 from urllib.parse import quote_plus
 
+from . import studio
 from .commands import Command, normalize_keys
 from .screen import Screen
 
@@ -219,7 +220,13 @@ def instant(request: str, screen: Screen | None = None) -> list[Command | str] |
     text, to be turned into commands with resolve() when its turn comes.
     The plan ends in `done`."""
     text = _tidy(request)
-    if not text or len(text) > 200:
+    if not text:
+        return None
+    if len(text) <= 600:
+        inside = studio.intent(text)  # "build me a workflow that...", "open my agents"
+        if inside:
+            return list(inside)
+    if len(text) > 200:
         return None
     clock = _clock(text.lower().rstrip("?"))
     if clock:

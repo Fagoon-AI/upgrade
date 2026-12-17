@@ -64,7 +64,7 @@ def _hub(request: Request) -> Hub:
     user_id = getattr(request.state, "user_id", None)
     if not user_id:
         raise HTTPException(status_code=401, detail="Sign in first.")
-    return hub_for(str(user_id), request.app.state)
+    return hub_for(str(user_id), request.app.state, request.app)
 
 
 @router.get("/status", operation_id="live_status")
@@ -141,7 +141,7 @@ async def live_session(ws: WebSocket) -> None:
             await _close(ws, UNAUTHENTICATED)
             return
 
-    hub = hub_for(user_id, ws.app.state)
+    hub = hub_for(user_id, ws.app.state, ws.app)
     client = Client(ws.send_json, ws.send_bytes, role, user_id, name=str(hello.get("name") or "")[:60],
                     capabilities=[str(c) for c in hello.get("capabilities") or []][:8])
     await hub.join(client)

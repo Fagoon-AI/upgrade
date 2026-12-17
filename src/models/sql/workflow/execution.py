@@ -240,25 +240,20 @@ class WorkflowExecution(SQLModel, table=True):
         """Marks execution as failed."""
         self.status = ExecutionStatus.FAILED
         self.finished_at = datetime.now(timezone.utc)
-        if self.context_data is None:
-            self.context_data = {}
-        self.context_data["error"] = error
+        # A new dict, not a change inside the old one: SQLAlchemy only saves a
+        # JSON column when the attribute itself is assigned.
+        self.context_data = {**(self.context_data or {}), "error": error}
 
     def mark_paused(self, reason: str = "Awaiting approval") -> None:
         """Marks execution as paused."""
         self.status = ExecutionStatus.PAUSED
-        if self.context_data is None:
-            self.context_data = {}
-        self.context_data["pause_reason"] = reason
+        self.context_data = {**(self.context_data or {}), "pause_reason": reason}
 
     def mark_cancelled(self, reason: str = "Cancelled by user") -> None:
         """Marks execution as cancelled by the user."""
         self.status = ExecutionStatus.CANCELLED
         self.finished_at = datetime.now(timezone.utc)
-        if self.context_data is None:
-            self.context_data = {}
-        self.context_data["error"] = reason
-        self.context_data["cancelled"] = True
+        self.context_data = {**(self.context_data or {}), "error": reason, "cancelled": True}
 
     def to_dict(self, include_context: bool = False) -> Dict[str, Any]:
         """
