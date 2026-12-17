@@ -32,10 +32,12 @@ def get_model_provider(model_id: str) -> str:
         Optional[str]: The provider name if the model is registered; otherwise, None.
     """
     # return MODEL_REGISTRY.get(model_id)
-    from src.llms import local_engine
+    from src.llms import claude_models, local_engine
     if local_engine.serves(model_id):
         return local_engine.PROVIDER  # a built-in local model of the desktop app
     provider = MODEL_REGISTRY.get(model_id)
+    if provider is None and claude_models.is_claude(model_id):
+        return "anthropic"  # every Claude model, including ones released later
     if provider is None:
         raise ValueError(f"No LLM provider found for model ID: '{model_id}'. "
                          "Please add it to MODEL_REGISTRY or use a known model.")

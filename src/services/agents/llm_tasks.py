@@ -78,7 +78,9 @@ async def generate_general_chat_response(
     # --- CRITICAL FIX: Safe Fallback Routing ---
     # If the config file misses the model, prevent the Hugging Face crash
     if not provider or provider == "hugging_face":
-        if "gemini" in model_name.lower():
+        if "claude" in model_name.lower():
+            provider = "anthropic"
+        elif "gemini" in model_name.lower():
             provider = "openai"  # Google's API uses the OpenAI client structure
         elif "llama" in model_name.lower():
             provider = "groq"

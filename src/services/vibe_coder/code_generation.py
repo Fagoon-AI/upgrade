@@ -5,6 +5,7 @@ from typing import List, Dict, Any, Optional
 from src.schemas.vibe_coder_schemas import CodeGenerationRequest, CodeGenerationResponse
 from src.models.sql.vibe_coder_models import UserLLMConfigDB
 from src.core.settings import get_settings
+from src.llms import claude_models
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -44,7 +45,7 @@ class UIPrototyperService:
             fallbacks = {
                 "gemini": "gemini-2.5-flash",
                 "openai": "gpt-4o",
-                "anthropic": "claude-3-5-sonnet-latest",
+                "anthropic": claude_models.DEFAULT,
                 "groq": "llama-3.3-70b-versatile"
             }
             return fallbacks.get(provider.lower(), model_id)

@@ -6,12 +6,14 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from src.core.globals import get_postgres_services
-from src.llms import local_engine
+from src.llms import claude_models, local_engine
 from src.models.auth_models.user_model import UserInDB
 from src.schemas.llm import (
+    BaseLLMConfig,
     LLMModelConfigCreate,
     LLMModelConfigResponse,
     LLMModelConfigUpdate,
+    LLMModelTest,
 )
 from src.services.nosql.postgres_services import PostgresServices
 from src.utils.upgrade_auth.app_error import AppError
@@ -71,6 +73,79 @@ async def list_local_models(request: Request) -> list[dict]:
         {"model_id": m["model_id"], "name": m["label"], "provider": local_engine.PROVIDER}
         for m in local_engine.chat_models()
     ]
+
+
+@router.get("/catalog", status_code=status.HTTP_200_OK)
+async def list_model_catalog(request: Request) -> dict:
+    """Model ids to offer when adding a model, by provider, best first. A
+    provider that is not listed takes whatever id the user types."""
+    _get_authenticated_user(request)
+    return {"anthropic": claude_models.catalog()}
+
+
+NO_KEY_PROVIDERS = ("ollama", "localhost")
+
+
+@router.post("/test", status_code=status.HTTP_200_OK)
+async def test_llm_model(
+    input_data: LLMModelTest,
+    request: Request,
+    postgres_services: PostgresServices = Depends(get_postgres_services),
+) -> dict:
+    """Ask a model for one word, to check that its key and model id work.
+
+    Takes a saved model (``id``) or the details of one being added. Answers
+    {"ok", "message", "model"}; a model that fails is an answer, not an error."""
+    from src.services.llm import LLMService
+
+    current_user = _get_authenticated_user(request)
+    provider, model, api_key = input_data.provider, input_data.model_id, input_data.api_key
+    if input_data.id:
+        try:
+            saved = await postgres_services.get_llm_model_config_by_id(
+                uuid.UUID(input_data.id), uuid.UUID(str(current_user.id))
+            )
+        except ValueError:
+            saved = None
+        if not saved:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="LLM model configuration not found.")
+        provider = provider or saved.provider
+        model = model or saved.model_id
+        api_key = api_key or saved.api_key
+    provider = (provider or "").lower()
+    if provider not in LLMService._provider_map:
+        return {"ok": False, "message": f"Upgrade cannot test '{provider or 'this'}' models.", "model": model}
+    if provider == "anthropic":
+        model, note = claude_models.resolve(model)
+    else:
+        note = ""
+    if not model:
+        return {"ok": False, "message": "Enter a model id first.", "model": model}
+    if not api_key and provider not in NO_KEY_PROVIDERS:
+        return {"ok": False, "message": "Enter an API key first.", "model": model}
+
+    # The provider's own class, not LLMService: that one quietly answers with
+    # another model when a key is missing, which is the opposite of a test.
+    llm = LLMService._provider_map[provider](
+        BaseLLMConfig(model=model, provider=provider, api_key=api_key, max_tokens=64, effort="low")
+    )
+    try:
+        answer = await asyncio.wait_for(
+            llm.generate(messages=[{"role": "user", "content": "Reply with the single word: ready"}]),
+            timeout=60,
+        )
+    except asyncio.TimeoutError:
+        return {"ok": False, "message": "No answer within a minute.", "model": model}
+    except Exception as e:
+        return {"ok": False, "message": (str(e) or type(e).__name__)[:400], "model": model}
+    if isinstance(answer, dict):
+        answer = answer.get("content")
+    if not str(answer or "").strip():
+        return {"ok": False, "message": "The model answered with nothing.", "model": model}
+    message = f"{model} answered."
+    if note:
+        message += f" Note: {note}."
+    return {"ok": True, "message": message, "model": model}
 
 
 _builtin_lock = asyncio.Lock()

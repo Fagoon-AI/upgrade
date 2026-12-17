@@ -2,13 +2,13 @@
 Anthropic/Claude Node.
 
 Provides access to Anthropic's Claude models with:
-- Full model support (Claude 3.5 Sonnet, Claude 3 Opus, Claude 3 Haiku)
-- Extended thinking for complex reasoning
-- Vision support for image analysis
+- The current models (the list comes from src/llms/claude_models.py); a
+  workflow saved with a retired model runs on the current model of its tier
+- Thinking and an effort level for harder work
 - Token usage tracking for billing
 - System prompts for behavior control
 
-Version: 1.0.0
+Version: 2.0.0
 """
 
 import json
@@ -26,6 +26,9 @@ from src.services.workflow_engine.nodes.base import BaseNode, NodeExecutionError
 from src.services.workflow_engine.context import ExecutionContext
 from src.models.sql.workflow.connection import Connection
 from src.core.encryption import crypto
+from src.llms import claude_models
+from src.llms.anthropic_llm import AnthropicLLM, ClaudeError
+from src.schemas.llm import BaseLLMConfig
 from src.services.workflow.cost_tracking import CostCalculator
 
 
@@ -33,58 +36,8 @@ from src.services.workflow.cost_tracking import CostCalculator
 # MODEL CONFIGURATION
 # ============================================================
 
-@dataclass(frozen=True)
-class ClaudeModelConfig:
-    """Configuration for a Claude model."""
-    name: str
-    display_name: str
-    context_window: int
-    max_output_tokens: int
-    supports_vision: bool = True
-    supports_extended_thinking: bool = False
-
-
-CLAUDE_MODELS: Dict[str, ClaudeModelConfig] = {
-    "claude-sonnet-4-20250514": ClaudeModelConfig(
-        name="claude-sonnet-4-20250514",
-        display_name="Claude Sonnet 4 (Latest)",
-        context_window=200_000,
-        max_output_tokens=16_000,
-        supports_extended_thinking=True,
-    ),
-    "claude-3-5-sonnet-20241022": ClaudeModelConfig(
-        name="claude-3-5-sonnet-20241022",
-        display_name="Claude 3.5 Sonnet (Recommended)",
-        context_window=200_000,
-        max_output_tokens=8_192,
-    ),
-    "claude-3-5-haiku-20241022": ClaudeModelConfig(
-        name="claude-3-5-haiku-20241022",
-        display_name="Claude 3.5 Haiku (Fast)",
-        context_window=200_000,
-        max_output_tokens=8_192,
-    ),
-    "claude-3-opus-20240229": ClaudeModelConfig(
-        name="claude-3-opus-20240229",
-        display_name="Claude 3 Opus (Most Capable)",
-        context_window=200_000,
-        max_output_tokens=4_096,
-    ),
-    "claude-3-sonnet-20240229": ClaudeModelConfig(
-        name="claude-3-sonnet-20240229",
-        display_name="Claude 3 Sonnet",
-        context_window=200_000,
-        max_output_tokens=4_096,
-    ),
-    "claude-3-haiku-20240307": ClaudeModelConfig(
-        name="claude-3-haiku-20240307",
-        display_name="Claude 3 Haiku (Budget)",
-        context_window=200_000,
-        max_output_tokens=4_096,
-    ),
-}
-
-DEFAULT_MODEL = "claude-3-5-sonnet-20241022"
+DEFAULT_MODEL = claude_models.DEFAULT
+EFFORT_DEFAULT = "default"  # leave the effort level to the model
 
 
 # ============================================================
@@ -156,9 +109,8 @@ class AnthropicNode(BaseNode):
     Anthropic/Claude Node.
 
     Features:
-    - All Claude models including Claude 3.5 Sonnet, Opus, Haiku
-    - Extended thinking for complex reasoning tasks
-    - Vision support for image analysis
+    - The current Claude models
+    - Thinking and an effort level for complex reasoning tasks
     - System prompts for behavior control
     - Token usage and cost tracking
     - Retry logic with exponential backoff
@@ -169,8 +121,8 @@ class AnthropicNode(BaseNode):
     @classmethod
     def get_manifest(cls) -> Dict[str, Any]:
         model_options = [
-            {"value": m.name, "label": m.display_name}
-            for m in CLAUDE_MODELS.values()
+            {"value": m.id, "label": f"{m.name} ({m.note})"}
+            for m in claude_models.CATALOG
         ]
 
         return {
@@ -192,9 +144,9 @@ class AnthropicNode(BaseNode):
                     "name": "model",
                     "label": "Model",
                     "type": "select",
-                    "options": [m["value"] for m in model_options],
+                    "options": model_options,
                     "default": DEFAULT_MODEL,
-                    "helper": "Claude 3.5 Sonnet is recommended for most tasks"
+                    "helper": "Claude Opus 5.5 is recommended for most tasks"
                 },
                 {
                     "name": "prompt",
@@ -212,14 +164,19 @@ class AnthropicNode(BaseNode):
                     "helper": "Define Claude's behavior, role, and response style"
                 },
                 {
-                    "name": "temperature",
-                    "label": "Temperature",
-                    "type": "slider",
-                    "min": 0,
-                    "max": 1,
-                    "step": 0.1,
-                    "default": 0.7,
-                    "helper": "0 = focused/deterministic, 1 = creative/varied"
+                    "name": "effort",
+                    "label": "Effort",
+                    "type": "select",
+                    "options": [
+                        {"value": EFFORT_DEFAULT, "label": "Default"},
+                        {"value": "low", "label": "Low (fastest, cheapest)"},
+                        {"value": "medium", "label": "Medium"},
+                        {"value": "high", "label": "High"},
+                        {"value": "xhigh", "label": "Extra high"},
+                        {"value": "max", "label": "Maximum (slowest, most thorough)"},
+                    ],
+                    "default": EFFORT_DEFAULT,
+                    "helper": "How hard Claude works on the answer. Higher is slower and costs more."
                 },
                 {
                     "name": "max_tokens",
@@ -230,10 +187,10 @@ class AnthropicNode(BaseNode):
                 },
                 {
                     "name": "extended_thinking",
-                    "label": "Extended Thinking",
+                    "label": "Think before answering",
                     "type": "boolean",
                     "default": False,
-                    "helper": "Enable for complex reasoning (Claude Sonnet 4 only)"
+                    "helper": "For Claude Haiku 4.5. Newer models decide for themselves when to think."
                 }
             ],
             "outputs": ["content", "model", "stop_reason", "status", "usage"],
@@ -244,7 +201,7 @@ class AnthropicNode(BaseNode):
                 "status": {"type": "string", "description": "Execution status"},
                 "usage": {"type": "object", "description": "Token usage and cost"}
             },
-            "version": "1.0.0",
+            "version": "2.0.0",
             "tags": ["ai", "llm", "claude", "anthropic"]
         }
 
@@ -261,13 +218,23 @@ class AnthropicNode(BaseNode):
         # 1. Get Configuration
         connection_id = input_data.get("connection_id")
         prompt = ensure_string(input_data.get("prompt", ""))
-        model_name = input_data.get("model", DEFAULT_MODEL)
+        # The id Anthropic serves for the saved choice: a workflow built with
+        # a model that has since been retired keeps running.
+        model_name, note = claude_models.resolve(input_data.get("model") or DEFAULT_MODEL)
+        if note:
+            logger.info(f"Anthropic node: {note}")
         system_prompt = input_data.get("system_prompt")
         if system_prompt is not None:
             system_prompt = ensure_string(system_prompt)
-        temperature = float(input_data.get("temperature", 0.7))
-        max_tokens = int(input_data.get("max_tokens", 4096))
-        extended_thinking = input_data.get("extended_thinking", False)
+        # A saved "temperature" is ignored: current Claude models reject it.
+        effort = input_data.get("effort")
+        if effort not in claude_models.EFFORTS:
+            effort = None
+        try:
+            max_tokens = int(input_data.get("max_tokens") or 4096)
+        except (TypeError, ValueError):
+            max_tokens = 4096
+        extended_thinking = bool(input_data.get("extended_thinking", False))
 
         # Validate required inputs
         if not prompt:
@@ -276,20 +243,6 @@ class AnthropicNode(BaseNode):
                 node_type=self.node_type,
                 retryable=False
             )
-
-        # Get model config
-        model_config = CLAUDE_MODELS.get(model_name)
-        if not model_config:
-            model_config = CLAUDE_MODELS[DEFAULT_MODEL]
-            model_name = DEFAULT_MODEL
-
-        # Validate extended thinking compatibility
-        if extended_thinking and not model_config.supports_extended_thinking:
-            logger.warning(f"Model {model_name} doesn't support extended thinking, disabling")
-            extended_thinking = False
-
-        # Clamp max_tokens to model limit
-        effective_max_tokens = min(max_tokens, model_config.max_output_tokens)
 
         # 2. Fetch API key
         api_key = await self._get_api_key(db, connection_id, context)
@@ -300,15 +253,17 @@ class AnthropicNode(BaseNode):
             model_name=model_name,
             prompt=prompt,
             system_prompt=system_prompt,
-            temperature=temperature,
-            max_tokens=effective_max_tokens,
+            effort=effort,
+            max_tokens=max_tokens,
             extended_thinking=extended_thinking
         )
 
-        # 4. Calculate cost
+        # 4. Calculate cost, at the rates of the model that answered (another
+        # model answers when the chosen one declines a request)
+        served = result.get("model") or model_name
         cost = CostCalculator.calculate(
             provider="anthropic",
-            model=self._get_cost_model_name(model_name),
+            model=served,
             input_tokens=usage.input_tokens,
             output_tokens=usage.output_tokens
         )
@@ -317,20 +272,10 @@ class AnthropicNode(BaseNode):
         return {
             "status": "success",
             "content": result["content"],
-            "model": model_name,
+            "model": served,
             "stop_reason": result.get("stop_reason", "end_turn"),
             "usage": usage.to_dict()
         }
-
-    def _get_cost_model_name(self, model_name: str) -> str:
-        """Maps model name to cost tracking name."""
-        if "sonnet" in model_name.lower():
-            return "claude-3-5-sonnet"
-        elif "opus" in model_name.lower():
-            return "claude-3-opus"
-        elif "haiku" in model_name.lower():
-            return "claude-3-haiku"
-        return "claude-3-5-sonnet"
 
     async def _get_api_key(self, db: AsyncSession, connection_id: Optional[str], context: ExecutionContext) -> str:
         """Fetches and decrypts API key from connection or falls back to resolved user config / system-wide setting."""
@@ -383,7 +328,7 @@ class AnthropicNode(BaseNode):
             model_name: str,
             prompt: str,
             system_prompt: Optional[str],
-            temperature: float,
+            effort: Optional[str],
             max_tokens: int,
             extended_thinking: bool
     ) -> Tuple[Dict[str, Any], ClaudeUsage]:
@@ -398,7 +343,7 @@ class AnthropicNode(BaseNode):
                     model_name=model_name,
                     prompt=prompt,
                     system_prompt=system_prompt,
-                    temperature=temperature,
+                    effort=effort,
                     max_tokens=max_tokens,
                     extended_thinking=extended_thinking
                 )
@@ -408,7 +353,11 @@ class AnthropicNode(BaseNode):
                 last_error = e
                 error_str = str(e).lower()
 
-                if not self._should_retry(error_str):
+                if isinstance(e, ClaudeError) and not e.retryable:
+                    # Wrong key, unknown model, a request the model refuses to
+                    # take: sending it again changes nothing.
+                    raise NodeExecutionError(message=str(e), node_type=self.node_type, retryable=False) from e
+                if not (getattr(e, "retryable", False) or self._should_retry(error_str)):
                     raise
 
                 if attempt < retry_config.max_retries:
@@ -431,56 +380,31 @@ class AnthropicNode(BaseNode):
             model_name: str,
             prompt: str,
             system_prompt: Optional[str],
-            temperature: float,
+            effort: Optional[str],
             max_tokens: int,
             extended_thinking: bool
     ) -> Tuple[Dict[str, Any], ClaudeUsage]:
         """Makes the actual API call to Anthropic."""
-        try:
-            import anthropic
-        except ImportError:
+        llm = AnthropicLLM(BaseLLMConfig(
+            model=model_name, provider="anthropic", api_key=api_key, max_tokens=max_tokens, effort=effort,
+        ))
+        messages = [{"role": "user", "content": prompt}]
+        if system_prompt:
+            messages.insert(0, {"role": "system", "content": system_prompt})
+
+        # The request in the form this model takes: no sampling settings, the
+        # right way of asking for thinking, room in max_tokens to think.
+        response = await llm.send(llm.request(messages, thinking=extended_thinking))
+
+        # The answer is the text blocks; thinking blocks come before them.
+        content = "".join(block.text for block in response.content if block.type == "text")
+        stop_reason = response.stop_reason or "end_turn"
+        if stop_reason == "refusal" and not content:
             raise NodeExecutionError(
-                message="anthropic package not installed. Run: pip install anthropic",
+                message="Claude declined this request, so the step has no output.",
                 node_type=self.node_type,
                 retryable=False
             )
-
-        client = anthropic.AsyncAnthropic(api_key=api_key)
-
-        # Build messages
-        messages = [{"role": "user", "content": prompt}]
-
-        # Build request kwargs
-        request_kwargs = {
-            "model": model_name,
-            "messages": messages,
-            "max_tokens": max_tokens,
-        }
-
-        # Add system prompt if provided
-        if system_prompt:
-            request_kwargs["system"] = system_prompt
-
-        # Temperature (not used with extended thinking)
-        if not extended_thinking:
-            request_kwargs["temperature"] = temperature
-
-        # Extended thinking (beta feature)
-        if extended_thinking:
-            request_kwargs["thinking"] = {
-                "type": "enabled",
-                "budget_tokens": min(max_tokens * 2, 10000)
-            }
-
-        # Make API call
-        response = await client.messages.create(**request_kwargs)
-
-        # Extract content
-        content = ""
-        if response.content:
-            for block in response.content:
-                if hasattr(block, 'text'):
-                    content += block.text
 
         # Extract usage
         usage = ClaudeUsage()
@@ -495,7 +419,8 @@ class AnthropicNode(BaseNode):
 
         return {
             "content": content,
-            "stop_reason": response.stop_reason or "end_turn"
+            "stop_reason": stop_reason,
+            "model": response.model,
         }, usage
 
     def _should_retry(self, error_str: str) -> bool:

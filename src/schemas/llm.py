@@ -11,6 +11,9 @@ class BaseLLMConfig(BaseModel):
     temperature: Optional[float] = 0.1
     top_p: Optional[float] = 0.1
     api_key: Optional[str] = None
+    # How hard the model should work on the answer ("low" to "max"); for
+    # providers that have such a setting (Claude). None: the model's default.
+    effort: Optional[str] = None
 
 
 class LLMModelConfigCreate(BaseModel):
@@ -31,6 +34,14 @@ class LLMModelConfigUpdate(BaseModel):
     features: Optional[List[Literal["chat", "agents", "workflow", "vibe_coder"]]] = None
     agent_ids: Optional[List[str]] = None
     workflow_ids: Optional[List[str]] = None
+
+
+class LLMModelTest(BaseModel):
+    """A model to try: a saved one (``id``), or the details of one being added."""
+    id: Optional[str] = None
+    provider: Optional[str] = None
+    model_id: Optional[str] = None
+    api_key: Optional[str] = None
 
 
 class LLMModelConfigResponse(BaseModel):

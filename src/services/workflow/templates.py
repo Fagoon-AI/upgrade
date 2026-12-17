@@ -128,7 +128,7 @@ Great for content marketing, blog posts, and social media.""",
                     "type": "anthropicNode",
                     "position": {"x": 350, "y": 200},
                     "data": {
-                        "model": "claude-3-5-sonnet-20241022",
+                        "model": "claude-sonnet-5-5",
                         "prompt": "Create a detailed outline for a {{initial_input.content_type}} about: {{initial_input.topic}}\n\nInclude:\n- Key points to cover\n- Target audience considerations\n- Suggested structure\n- SEO keywords to include",
                         "system_prompt": "You are a content strategist. Create comprehensive outlines that lead to engaging, well-structured content.",
                         "max_tokens": 1000
@@ -576,7 +576,7 @@ Great for testing prompts and understanding model differences.""",
                     "type": "anthropicNode",
                     "position": {"x": 600, "y": 250},
                     "data": {
-                        "model": "claude-3-5-sonnet-20241022",
+                        "model": "claude-sonnet-5-5",
                         "prompt": "{{initial_input.prompt}}",
                         "max_tokens": 500
                     }

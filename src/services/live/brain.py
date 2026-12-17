@@ -53,6 +53,7 @@ class ProviderBrain:
             self._service = LLMService(BaseLLMConfig(
                 model=self.name, provider=self.provider, api_key=self._api_key,  # type: ignore[arg-type]
                 temperature=0.0, top_p=1.0, max_tokens=max(max_tokens, 400),
+                effort="low",  # a spoken assistant answers quickly; providers without the setting ignore it
             ))
         reply = await self._service.chat_completion(conversations=messages)
         if isinstance(reply, dict):

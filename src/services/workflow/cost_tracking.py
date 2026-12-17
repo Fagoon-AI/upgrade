@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, func
 from loguru import logger
 
+from src.llms import claude_models
 from src.models.sql.workflow.usage import UsageRecord, UserQuota, MonthlyUsageSummary, get_plan_limits
 
 
@@ -34,13 +35,11 @@ RATE_CARDS: Dict[str, Dict[str, Dict[str, float]]] = {
         "o1": {"input": 0.015, "output": 0.06},
         "o1-mini": {"input": 0.003, "output": 0.012},
     },
+    # Claude: one entry per current model, from the catalog the app's Claude
+    # code shares. Any other Claude id is priced by _rates below.
     "anthropic": {
-        "claude-sonnet-4": {"input": 0.003, "output": 0.015},
-        "claude-3-5-sonnet": {"input": 0.003, "output": 0.015},
-        "claude-3-5-haiku": {"input": 0.0008, "output": 0.004},
-        "claude-3-opus": {"input": 0.015, "output": 0.075},
-        "claude-3-sonnet": {"input": 0.003, "output": 0.015},
-        "claude-3-haiku": {"input": 0.00025, "output": 0.00125},
+        m.id: {"input": m.input_price / 1000, "output": m.output_price / 1000}
+        for m in claude_models.CATALOG
     },
     "perplexity": {
         "sonar": {"input": 0.001, "output": 0.001},
@@ -54,6 +53,18 @@ RATE_CARDS: Dict[str, Dict[str, Dict[str, float]]] = {
 }
 
 DEFAULT_RATES = {"input": 0.001, "output": 0.002}
+
+
+def _rates(provider: str, model: str) -> Dict[str, float]:
+    """USD per 1K tokens for a model."""
+    provider_rates = RATE_CARDS.get(provider.lower(), {})
+    if model in provider_rates:
+        return provider_rates[model]
+    if provider.lower() == "anthropic" and claude_models.is_claude(model):
+        # A dated id, an alias or a model newer than the table.
+        input_price, output_price = claude_models.price(claude_models.resolve(model)[0])
+        return {"input": input_price / 1000, "output": output_price / 1000}
+    return DEFAULT_RATES
 
 
 # COST CALCULATOR
@@ -80,8 +91,7 @@ class CostCalculator:
         Returns:
             Cost in USD as Decimal (6 decimal places)
         """
-        provider_rates = RATE_CARDS.get(provider.lower(), {})
-        model_rates = provider_rates.get(model, DEFAULT_RATES)
+        model_rates = _rates(provider, model)
 
         input_cost = Decimal(str(input_tokens)) / Decimal("1000") * Decimal(str(model_rates["input"]))
         output_cost = Decimal(str(output_tokens)) / Decimal("1000") * Decimal(str(model_rates["output"]))
@@ -91,8 +101,7 @@ class CostCalculator:
     @staticmethod
     def get_rate(provider: str, model: str) -> Dict[str, float]:
         """Gets rate for a provider/model combination."""
-        provider_rates = RATE_CARDS.get(provider.lower(), {})
-        return provider_rates.get(model, DEFAULT_RATES)
+        return _rates(provider, model)
 
     @staticmethod
     def estimate_monthly_cost(

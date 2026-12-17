@@ -3,6 +3,7 @@ from typing import Optional
 from loguru import logger
 from src.core.settings import system_setting
 from src.core.database.postgres import PostgresManager
+from src.llms import claude_models
 from src.services.nosql.postgres_services import PostgresServices
 
 
@@ -192,13 +193,15 @@ async def setup_vibe_coder_environment(user_id: uuid.UUID, postgres_manager: Pos
             os.environ["SMART_LLM_PROVIDER"] = smart_provider
             os.environ["FAST_LLM_PROVIDER"] = smart_provider
 
+            if provider == "anthropic" and model_id:
+                model_id = claude_models.resolve(model_id)[0]  # a retired or misspelt id
             if not model_id:
                 if provider == "openai":
                     model_id = "gpt-4o"
                 elif provider in ("gemini", "google"):
                     model_id = "gemini-1.5-pro"
                 elif provider == "anthropic":
-                    model_id = "claude-3-5-sonnet-20240620"
+                    model_id = claude_models.DEFAULT
                 elif provider == "groq":
                     model_id = "llama-3.1-70b-versatile"
                 else:

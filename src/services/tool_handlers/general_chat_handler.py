@@ -14,6 +14,7 @@ class GeneralChatHandler(BaseToolHandler):
         )
         
         # 1st Priority Fallback: If missing or not found, check if the user has a custom LLM provider in Postgres
+        chosen_key = None
         if not model:
             try:
                 import uuid
@@ -38,6 +39,7 @@ class GeneralChatHandler(BaseToolHandler):
                         )
                         provider = chosen_config.provider.lower()
                         model = chosen_config.model_id
+                        chosen_key = chosen_config.api_key
                         
                         # Handle generic model IDs (like "gemini" or "openai") to map to proper working model IDs
                         if provider == "gemini" and model in ("gemini", None, ""):
@@ -46,6 +48,9 @@ class GeneralChatHandler(BaseToolHandler):
                             model = "gpt-4o-mini"
                         elif provider == "groq" and model in ("groq", None, ""):
                             model = "llama-3.3-70b-versatile"
+                        elif provider == "anthropic" and model in ("anthropic", None, ""):
+                            from src.llms import claude_models
+                            model = claude_models.DEFAULT
                             
                         self.response_manager.add_log(f"Falling back to user's custom configured provider: {provider} ({model})")
             except Exception as e:
@@ -67,17 +72,20 @@ class GeneralChatHandler(BaseToolHandler):
         from src.services.api_key_resolver import resolve_api_key
         import uuid
         from loguru import logger
-        api_key = None
-        try:
-            resolved_api_key = await resolve_api_key(
-                user_id=uuid.UUID(str(self.context.user_id)),
-                provider=provider,
-                feature="chat"
-            )
-            if resolved_api_key:
-                api_key = resolved_api_key
-        except Exception as e:
-            logger.error(f"Failed to resolve custom API key for chat: {e}")
+        # The key saved with the model that was picked; otherwise whichever key
+        # the user keeps for that provider.
+        api_key = chosen_key
+        if not api_key:
+            try:
+                resolved_api_key = await resolve_api_key(
+                    user_id=uuid.UUID(str(self.context.user_id)),
+                    provider=provider,
+                    feature="chat"
+                )
+                if resolved_api_key:
+                    api_key = resolved_api_key
+            except Exception as e:
+                logger.error(f"Failed to resolve custom API key for chat: {e}")
 
         llm_config = BaseLLMConfig(
             model=model,
